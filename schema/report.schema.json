@@ -1,0 +1,126 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "orphan-tests report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "summary", "files", "commands", "unclear", "unrelated", "warnings", "notes"],
+  "properties": {
+    "version": { "const": 1 },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runs", "manual-only", "never-runs", "unconfirmed", "ignored"],
+      "properties": {
+        "runs": { "type": "integer" },
+        "manual-only": { "type": "integer" },
+        "never-runs": { "type": "integer" },
+        "unconfirmed": { "type": "integer" },
+        "ignored": { "type": "integer" }
+      }
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "status"],
+        "properties": {
+          "path": { "type": "string", "description": "Relative to the repo root, with forward slashes" },
+          "status": { "enum": ["runs", "manual-only", "never-runs", "unconfirmed", "ignored"] },
+          "reason": { "$ref": "#/definitions/reason" }
+        },
+        "if": { "properties": { "status": { "const": "runs" } } },
+        "else": { "required": ["reason"] }
+      }
+    },
+    "commands": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["command", "cwd", "source", "runner", "trigger", "files"],
+        "properties": {
+          "command": { "type": "string" },
+          "cwd": { "type": "string" },
+          "source": { "$ref": "#/definitions/source" },
+          "runner": { "type": "string" },
+          "trigger": { "enum": ["automatic", "manual"] },
+          "files": { "type": "integer", "description": "How many files the command lists" }
+        }
+      }
+    },
+    "unclear": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["command", "cwd", "source", "problem"],
+        "properties": {
+          "command": { "type": "string" },
+          "cwd": { "type": "string" },
+          "source": { "$ref": "#/definitions/source" },
+          "problem": { "type": "string" }
+        }
+      }
+    },
+    "unrelated": { "type": "array", "items": { "type": "string" } },
+    "warnings": { "type": "array", "items": { "type": "string" } },
+    "notes": { "type": "array", "items": { "type": "string" } }
+  },
+  "definitions": {
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file"],
+      "properties": {
+        "file": { "type": "string" },
+        "line": { "type": "integer" },
+        "label": { "type": "string" }
+      }
+    },
+    "reason": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "package", "script"],
+          "properties": {
+            "code": { "const": "script-never-called" },
+            "package": { "type": "string" },
+            "script": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code"],
+          "properties": { "code": { "const": "no-command-lists-it" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "commands"],
+          "properties": {
+            "code": { "const": "unclear-command" },
+            "commands": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "workflows"],
+          "properties": {
+            "code": { "const": "only-manual-workflow" },
+            "workflows": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "text"],
+          "properties": { "code": { "const": "ignored-by-config" }, "text": { "type": "string" } }
+        }
+      ]
+    }
+  }
+}
