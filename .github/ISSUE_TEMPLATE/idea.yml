@@ -1,0 +1,13 @@
+name: Idea
+description: Suggest a feature, runner or CI system
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+    validations: { required: true }
+  - type: textarea
+    id: idea
+    attributes:
+      label: What should happen instead?

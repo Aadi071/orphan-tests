@@ -1,0 +1,3 @@
+{
+  "commands": [{ "replaces": "node dist/cli.js --format github" }]
+}
