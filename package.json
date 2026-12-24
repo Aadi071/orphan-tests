@@ -1,0 +1,59 @@
+{
+  "name": "orphan-tests",
+  "version": "0.1.0",
+  "description": "Find test files that no CI job runs, and learn why.",
+  "keywords": [
+    "test",
+    "ci",
+    "github-actions",
+    "vitest",
+    "jest",
+    "monorepo",
+    "unused"
+  ],
+  "license": "MIT",
+  "author": "Aadi071",
+  "homepage": "https://github.com/Aadi071/orphan-tests#readme",
+  "bugs": "https://github.com/Aadi071/orphan-tests/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Aadi071/orphan-tests.git"
+  },
+  "type": "module",
+  "bin": {
+    "orphan-tests": "dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./schema/*": "./schema/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "schema"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc",
+    "test": "vitest run",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "picomatch": "^4.0.7",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/picomatch": "^4.0.3",
+    "ajv": "^8.20.0",
+    "jest": "^30.5.2",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}
