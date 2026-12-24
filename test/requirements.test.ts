@@ -133,7 +133,7 @@ describe("F7 doubt", () => {
   it("reports unconfirmed for an unknown shell script", async () => {
     const { status, report } = await check({
       [CI]: workflow("./run.sh"),
-      "run.sh": "npx vitest run",
+      "run.sh": "npx vitest run $1",
       "a.test.ts": vitestFile,
     });
     expect(status).toEqual({ "a.test.ts": "unconfirmed" });
@@ -172,6 +172,28 @@ describe("found in real projects", () => {
     expect(automatic.status).toEqual({ "a.test.ts": "unconfirmed" });
     const manual = await check({ ...files, [CI]: workflow("mise test", "workflow_dispatch") });
     expect(manual.status).toEqual({ "a.test.ts": "manual-only" });
+  });
+});
+
+describe("node --test", () => {
+  const files = { "t/a.test.mjs": jestFile, "t/deep/b.test.mjs": jestFile, "other/c.test.mjs": jestFile };
+
+  it("finds files that an unquoted ** misses", async () => {
+    const unquoted = await check({ [CI]: workflow("node --test t/**/*.test.mjs other/*.test.mjs"), ...files });
+    expect(unquoted.status).toEqual({ "t/a.test.mjs": "never-runs", "t/deep/b.test.mjs": "runs", "other/c.test.mjs": "runs" });
+    const quoted = await check({ [CI]: workflow('node --test "t/**/*.test.mjs"'), ...files });
+    expect(quoted.status).toEqual({ "t/a.test.mjs": "runs", "t/deep/b.test.mjs": "runs", "other/c.test.mjs": "never-runs" });
+  });
+
+  it("runs everything when no file is named, and doubts a folder", async () => {
+    expect((await check({ [CI]: workflow("node --test"), ...files })).report.summary.runs).toBe(3);
+    expect((await check({ [CI]: workflow("node --test t"), ...files })).report.summary.unconfirmed).toBe(3);
+  });
+
+  it("counts a test file that is started directly", async () => {
+    const { status } = await check({ [CI]: workflow("node t/a.test.mjs"), ...files });
+    expect(status["t/a.test.mjs"]).toBe("runs");
+    expect(status["other/c.test.mjs"]).toBe("never-runs");
   });
 });
 

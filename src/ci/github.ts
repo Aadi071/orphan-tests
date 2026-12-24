@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { isMap, isScalar, isSeq, LineCounter, parseDocument, type Document } from "yaml";
+import { toPosix } from "../paths.js";
 import { SetupError, type CiCommand, type CiContext, type CiPlugin, type Trigger } from "../types.js";
 
 type Dict = Record<string, unknown>;
@@ -19,6 +20,7 @@ interface Scope {
   env: Record<string, string>;
   cwd: string;
   condition?: string;
+  shell?: string;
   label: string;
 }
 
@@ -51,7 +53,8 @@ class Reader {
   private jobs(loaded: Loaded, trigger: Trigger, values: Values, stack: string[], condition?: string): void {
     const { data } = loaded;
     const workflowEnv = stringEnv(data.env, values);
-    const workflowCwd = defaultCwd(data);
+    const workflowCwd = defaultRun(data, "working-directory");
+    const workflowShell = defaultRun(data, "shell");
     for (const [id, value] of Object.entries(dict(data.jobs))) {
       const job = dict(value);
       const off = isFalse(job.if);
@@ -62,10 +65,13 @@ class Reader {
           trigger: off ? "never" : trigger,
           values: known,
           env: { ...workflowEnv, ...stringEnv(job.env, known) },
-          cwd: defaultCwd(job) ?? workflowCwd ?? ".",
+          cwd: defaultRun(job, "working-directory") ?? workflowCwd ?? ".",
           label: `job ${id}`,
           ...(jobCondition && { condition: jobCondition }),
         };
+        const system = fill(Array.isArray(job["runs-on"]) ? job["runs-on"].join(" ") : String(job["runs-on"] ?? ""), known);
+        const shell = defaultRun(job, "shell") ?? workflowShell ?? (/windows/i.test(system) ? "pwsh" : undefined);
+        if (shell) scope.shell = fill(shell, known);
         if (typeof job.uses === "string") {
           this.reusable(loaded, id, job.uses, dict(job.with), scope, stack);
         } else {
@@ -101,7 +107,8 @@ class Reader {
       const where = [...at, index];
       if (typeof step.run === "string") {
         const cwd = typeof step["working-directory"] === "string" ? step["working-directory"] : scope.cwd;
-        this.push(loaded, [...where, "run"], own, step.run, cwd);
+        const shell = typeof step.shell === "string" ? fill(step.shell, scope.values) : scope.shell;
+        this.push(loaded, [...where, "run"], { ...own, ...(shell && { shell }) }, step.run, cwd);
       } else if (typeof step.uses === "string") {
         this.action(loaded, [...where, "uses"], step.uses, dict(step.with), own, stack);
       }
@@ -122,8 +129,10 @@ class Reader {
       const action = this.load(file);
       const runs = dict(action.data.runs);
       if (runs.using === "composite") {
-        const values = inputValues(dict(action.data.inputs), inputs, scope.values);
-        this.steps(action, runs.steps, ["runs", "steps"], { ...scope, values, cwd: "." }, [...stack, file]);
+        const folder = path.posix.join(toPosix(this.context.root), local);
+        const values = { ...inputValues(dict(action.data.inputs), inputs, scope.values), github: { action_path: folder } };
+        const env = { ...scope.env, GITHUB_ACTION_PATH: folder };
+        this.steps(action, runs.steps, ["runs", "steps"], { ...scope, values, env, cwd: "." }, [...stack, file]);
       } else if (/test/i.test(uses)) {
         this.push(from, at, scope, uses, ".", `action ${uses} is a program, not a list of commands`);
       }
@@ -151,6 +160,7 @@ class Reader {
       env: scope.env,
       source: { file: loaded.file, ...(line && { line }), label: scope.label },
       ...(scope.condition && { condition: scope.condition }),
+      ...(scope.shell && !problem && { shell: scope.shell }),
     };
     if (problem) command.problem = problem;
     else if (folder.includes("${{")) {
@@ -207,8 +217,8 @@ function conditionOf(value: unknown): string | undefined {
   return ["", "true", "false", "always()", "success()", "!cancelled()"].includes(text) ? undefined : text;
 }
 
-function defaultCwd(data: Dict): string | undefined {
-  const value = dict(dict(data.defaults).run)["working-directory"];
+function defaultRun(data: Dict, key: "working-directory" | "shell"): string | undefined {
+  const value = dict(dict(data.defaults).run)[key];
   return typeof value === "string" ? value : undefined;
 }
 

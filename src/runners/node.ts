@@ -1,0 +1,38 @@
+import path from "node:path";
+import type { TrackedFiles } from "../files.js";
+import type { RunnerCall, RunnerPlugin } from "../types.js";
+import { removeFlags, type FlagKind } from "./shared.js";
+
+/** Flags of Node and tsx that take the next word as their value. */
+const VALUE_FLAGS =
+  /^(--import|-r|--require|--loader|--experimental-loader|-C|--conditions|--env-file|--env-file-if-exists|--test-(concurrency|name-pattern|skip-pattern|reporter|reporter-destination|shard|timeout|isolation|coverage-\w+)|--tsconfig)$/;
+
+const flagKind = (flag: string): FlagKind => (VALUE_FLAGS.test(flag) ? "value" : "alone");
+
+/** What `node --test` runs when no files are named. */
+const DEFAULT_PATTERNS = ["**/*{.,-,_}test.{js,cjs,mjs,ts,cts,mts}", "**/test-*.{js,cjs,mjs,ts,cts,mts}", "**/test.{js,cjs,mjs,ts,cts,mts}", "**/test/**/*.{js,cjs,mjs,ts,cts,mts}"];
+
+/**
+ * Node's own test runner. Node cannot list its test files without running them,
+ * so this follows its documented patterns against the files tracked by Git.
+ */
+export function nodeTest(root: string, tracked: TrackedFiles): RunnerPlugin {
+  return {
+    name: "node",
+
+    parse([program, ...args], cwd): RunnerCall | null {
+      if ((program !== "node" && program !== "tsx") || !args.some((word) => /^--test(=true)?$/.test(word))) return null;
+      return { runner: "node", cwd, args: removeFlags(args, flagKind) };
+    },
+
+    async listFiles({ cwd, args }) {
+      const found = new Set<string>();
+      for (const pattern of args.length ? args : DEFAULT_PATTERNS) {
+        // Naming a folder only works in some versions of Node.
+        if (tracked.hasFolder(path.resolve(cwd, pattern))) throw new Error(`node --test with a folder (${pattern}) is not supported`);
+        for (const file of tracked.match(pattern, cwd)) found.add(path.join(root, file));
+      }
+      return [...found];
+    },
+  };
+}
