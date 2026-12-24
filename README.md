@@ -25,13 +25,11 @@ It never runs your tests and never writes to your repo.
 
 You need Node 22.12 or newer, and your project's dependencies must be installed. If your test config imports built files, build the project first. Listing files loads that config, so **only run it on projects you trust**.
 
-> **Not on npm yet.** Until the first release, build it from source:
->
-> ```sh
-> git clone https://github.com/Aadi071/orphan-tests.git
-> cd orphan-tests && npm ci && npm run build
-> node dist/cli.js path/to/your/repo
-> ```
+```sh
+npx orphan-tests
+```
+
+To keep the version fixed, add it to your project with `npm install --save-dev orphan-tests`.
 
 | Option | Meaning |
 |---|---|
@@ -43,8 +41,6 @@ You need Node 22.12 or newer, and your project's dependencies must be installed.
 JSON output follows [`schema/report.schema.json`](schema/report.schema.json).
 
 ### In GitHub Actions
-
-Once released on npm:
 
 ```yaml
 - run: npm ci
