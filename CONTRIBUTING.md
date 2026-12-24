@@ -21,9 +21,10 @@ npm run build && node dist/cli.js path/to/a/repo
 |---|---|
 | `src/candidates.ts` | Finds test files in the repo |
 | `src/ci/github.ts` | Reads GitHub Actions workflows |
-| `src/shell.ts` | Splits shell text into commands |
+| `src/shell.ts`, `src/powershell.ts` | Split shell text into commands |
 | `src/resolve.ts` | Follows scripts and wrappers to a runner, and decides what is unclear |
-| `src/runners/` | Asks Vitest and Jest for their file lists |
+| `src/scripts.ts` | Reads local scripts to see if they could start tests |
+| `src/runners/` | Gets the file lists of Vitest, Jest and `node --test` |
 | `src/analyze.ts` | Compares the lists and gives reasons |
 
 ## Tests
