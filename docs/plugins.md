@@ -29,7 +29,7 @@ Remove arguments that only shrink one run, such as `--shard`. A value known only
 
 **`listFiles`** returns the absolute paths the runner would execute. It must not run any test or write to the repo. Ask the runner itself instead of copying its matching rules. If it throws, the command is reported as unclear.
 
-Plugins are asked before the built-in runners. [`examples/node-test-plugin.mjs`](../examples/node-test-plugin.mjs) is a complete example.
+Plugins are asked before the built-in runners. [`examples/node-test-plugin.mjs`](../examples/node-test-plugin.mjs) is a small, complete example. The tool has its own, fuller support for `node --test`; the example is kept because it is short.
 
 ## CI plugins
 

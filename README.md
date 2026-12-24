@@ -2,7 +2,7 @@
 
 Find test files that no CI job runs, and learn why.
 
-A green tick only covers the tests that CI actually starts. A test in the wrong folder, a mistyped path filter or a script nobody calls can leave files that never run, and nothing warns you. `orphan-tests` reads your GitHub Actions workflows, follows them down to Vitest and Jest, and compares the runners' own file lists with the test files in your repo.
+A green tick only covers the tests that CI actually starts. A test in the wrong folder, a mistyped path filter or a script nobody calls can leave files that never run, and nothing warns you. `orphan-tests` reads your GitHub Actions workflows, follows them down to Vitest, Jest and `node --test`, and compares the files they run with the test files in your repo.
 
 ```
 $ npx orphan-tests
@@ -81,7 +81,9 @@ Optional file `orphan-tests.config.json` in the repo root:
 
 ## What it understands
 
-- **Runners:** Vitest 2.1 or newer, and Jest.
+- **Runners:** Vitest 2.1 or newer, Jest, and Node's own `node --test`.
+- **Shells:** bash and PowerShell steps, including arrays, functions and nested commands.
+- **File patterns:** in bash, an unquoted `tests/**/*.test.js` reaches only one folder deep. Files missed this way are reported.
 - **CI:** GitHub Actions, including matrix values, local reusable workflows and local composite actions.
 - **Scripts:** npm, pnpm and yarn scripts at any depth, workspaces and filters, and common wrappers such as `npx`, `cross-env`, `npm-run-all` and `concurrently`.
 
@@ -89,6 +91,8 @@ Turbo, Nx, Playwright, `make` and custom scripts lead to `unconfirmed`, never to
 
 ## Limits
 
+- Vitest and Jest are asked for their own file lists. Node cannot list its tests without running them, so for `node --test` its documented patterns are matched against the files in Git.
+- A local script is read, together with the files it uses, to see if it can start a test runner. If it can, it is reported as unclear.
 - Conditions such as `if: github.ref == ...`, and branch or path filters, are assumed to pass. `--verbose` lists the `if` conditions.
 - Tests skipped inside a file (`test.skip`, `-t`) are not detected.
 - Unknown programs with no sign of running tests are assumed to be unrelated. `--verbose` lists them.
