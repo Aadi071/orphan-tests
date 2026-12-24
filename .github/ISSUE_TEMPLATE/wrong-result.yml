@@ -1,0 +1,23 @@
+name: Wrong result
+description: A file has the wrong status, or a command was misread
+labels: [bug]
+body:
+  - type: textarea
+    id: command
+    attributes:
+      label: The workflow step and scripts involved
+      description: The `run` line, and any package.json scripts it calls
+      render: yaml
+    validations: { required: true }
+  - type: textarea
+    id: output
+    attributes:
+      label: Output of `orphan-tests --verbose`
+      description: Remove anything private first
+      render: text
+    validations: { required: true }
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations: { required: true }
