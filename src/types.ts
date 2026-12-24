@@ -46,6 +46,8 @@ export interface CiCommand {
   trigger: Trigger;
   source: Source;
   env?: Record<string, string>;
+  /** The shell or program that reads `run`. The default is bash. */
+  shell?: string;
   /** A condition that was assumed to be true. */
   condition?: string;
   /** Set this when the step may run tests but cannot be read. */
@@ -82,6 +84,7 @@ export type Status = "runs" | "manual-only" | "never-runs" | "unconfirmed" | "ig
 export type Reason =
   | { code: "script-never-called"; package: string; script: string }
   | { code: "no-command-lists-it" }
+  /** At most ten commands, the closest folder first. `unclear` in the report has them all. */
   | { code: "unclear-command"; commands: string[] }
   | { code: "only-manual-workflow"; workflows: string[] }
   | { code: "ignored-by-config"; text: string };

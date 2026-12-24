@@ -6,13 +6,24 @@
 /** Wraps text whose value is only known when CI runs, such as `${{ inputs.x }}`. */
 const MARK = "\u0000";
 
+/** Comes before a `*` or `?` that is not quoted, which the shell itself expands. */
+const GLOB = "\u0001";
+
 /** True when part of the word is only known when CI runs. */
 export const isUnresolved = (word: string): boolean => word.includes(MARK);
-export const showWord = (word: string): string => word.replaceAll(MARK, "");
+/** True when the shell would replace this word with matching file names. */
+export const isShellGlob = (word: string): boolean => word.includes(GLOB);
+export const withoutGlobMarks = (word: string): string => word.replaceAll(GLOB, "");
+export const showWord = (word: string): string => withoutGlobMarks(word.replaceAll(MARK, ""));
 
-type Part = { text: string } | { variable: string; quoted: boolean } | { unknown: string };
+type Part = { text: string } | { variable: string; quoted: boolean } | { array: string } | { unknown: string };
 export type Word = Part[];
-export type ShellItem = { type: "command"; words: Word[] } | { type: "open" } | { type: "close" };
+export type ShellItem =
+  | { type: "command"; words: Word[] }
+  | { type: "open" }
+  | { type: "close" }
+  | { type: "array"; name: string; append: boolean; words: Word[] }
+  | { type: "function"; name: string };
 
 const KEYWORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "{", "time"]);
 const CLOSERS = new Set(["fi", "done", "esac", "}", ";;"]);
@@ -23,6 +34,14 @@ export function parseShell(source: string): ShellItem[] {
   let words: Word[] = [];
   let word: Word | undefined;
   let heredocs: string[] = [];
+  /** Commands inside `$(...)`, which run before the command around them. */
+  let nested: ShellItem[] = [];
+  let depth = 0;
+  /** Inside `[[ ... ]]`, where `&&`, `(` and `<` are part of the condition. */
+  let inTest = false;
+  /** How many `case` blocks are open, and whether a pattern such as `a | b)` comes next. */
+  let cases = 0;
+  let inPattern = false;
   let i = 0;
 
   const add = (part: Part): void => {
@@ -32,13 +51,40 @@ export function parseShell(source: string): ShellItem[] {
     else word.push(part);
   };
   const endWord = (): void => {
-    if (word) words.push(word);
+    if (word) {
+      const text = literal(word);
+      if (text === "[[" && words.every((w) => KEYWORDS.has(literal(w) ?? ""))) inTest = true;
+      else if (text === "]]") inTest = false;
+      words.push(word);
+      if (inPattern && text === "esac") {
+        inPattern = false;
+        cases--;
+        words = [];
+      } else if (text === "in" && words.some((w) => literal(w) === "case")) {
+        inPattern = true;
+        cases++;
+        words = [];
+      }
+    }
     word = undefined;
+  };
+  const substitute = (inner: string): void => {
+    nested.push({ type: "open" }, ...parseShell(inner), { type: "close" });
+  };
+  /** Never drop the rest of a script silently because a bracket was not understood. */
+  const unreadable = (rest: string): void => {
+    nested.push({ type: "command", words: [[{ unknown: rest.slice(0, 80) }]] });
   };
   const endCommand = (): void => {
     endWord();
     while (words[0] && KEYWORDS.has(literal(words[0]) ?? "")) words.shift();
     const first = words[0] && literal(words[0]);
+    items.push(...nested);
+    nested = [];
+    if (first === "function" && words[1]) {
+      items.push({ type: "function", name: literal(words[1]) ?? "" });
+      words = [];
+    }
     if (words.length && !CLOSERS.has(first ?? "") && first !== "for" && first !== "case") {
       items.push({ type: "command", words });
     }
@@ -55,8 +101,17 @@ export function parseShell(source: string): ShellItem[] {
     }
     if (rest.startsWith("$(")) {
       const end = matchParen(text, i + 1);
-      add({ unknown: text.slice(i, end) });
-      i = end;
+      if (end < 0) unreadable(rest);
+      else if (!rest.startsWith("$((")) substitute(text.slice(i + 2, end - 1));
+      const stop = end < 0 ? text.length : end;
+      add({ unknown: text.slice(i, stop) });
+      i = stop;
+      return;
+    }
+    const array = /^\$\{(\w+)\[[@*]\]\}/.exec(rest);
+    if (array) {
+      add({ array: array[1]! });
+      i += array[0].length;
       return;
     }
     const simple = /^\$(?:\{(\w+)\}|([A-Za-z_]\w*))/.exec(rest);
@@ -65,7 +120,15 @@ export function parseShell(source: string): ShellItem[] {
       i += simple[0].length;
       return;
     }
-    const other = /^\$(?:\{[^}]*\}|[\d@*#?!$-])/.exec(rest);
+    if (rest.startsWith("${")) {
+      const end = matchParen(text, i + 1, "{", "}");
+      const stop = end < 0 ? text.length : end;
+      if (end < 0) unreadable(rest);
+      add({ unknown: text.slice(i, stop) });
+      i = stop;
+      return;
+    }
+    const other = /^\$[\d@*#?!$-]/.exec(rest);
     if (other) {
       add({ unknown: other[0] });
       i += other[0].length;
@@ -78,6 +141,7 @@ export function parseShell(source: string): ShellItem[] {
   const readBackticks = (): void => {
     const end = text.indexOf("`", i + 1);
     const stop = end < 0 ? text.length : end + 1;
+    if (end >= 0) substitute(text.slice(i + 1, end));
     add({ unknown: text.slice(i, stop) });
     i = stop;
   };
@@ -111,6 +175,17 @@ export function parseShell(source: string): ShellItem[] {
       readDollar(false);
     } else if (c === "`") {
       readBackticks();
+    } else if (inTest && /[\n;&|()<>]/.test(c)) {
+      endWord();
+      // After `]]` this character ends the command, so it is read again.
+      if (inTest) i++;
+    } else if (inPattern && /[\n;|()]/.test(c)) {
+      endWord();
+      // `esac` closes the block, so this character ends a normal command.
+      if (!inPattern) continue;
+      words = [];
+      if (c === ")") inPattern = false;
+      i++;
     } else if (c === "#" && !word) {
       while (i < text.length && text[i] !== "\n") i++;
     } else if (c === "\n") {
@@ -142,18 +217,51 @@ export function parseShell(source: string): ShellItem[] {
       }
     } else if (c === ";" || c === "|" || c === "&") {
       endCommand();
+      if (cases > 0 && text.startsWith(";;", i)) {
+        inPattern = true;
+        i++;
+      }
       i++;
+    } else if (c === "(" && !word && next === "(") {
+      // Arithmetic, such as `(( count > 1 ))`.
+      const end = matchParen(text, i);
+      if (end < 0) unreadable(text.slice(i));
+      i = end < 0 ? text.length : end;
+    } else if (c === "(" && word && /^\w+\+?=$/.test(literal(word) ?? "")) {
+      const name = literal(word)!;
+      const end = matchParen(text, i);
+      if (end < 0) unreadable(text.slice(i));
+      const inner = end < 0 ? [] : parseShell(text.slice(i + 1, end - 1));
+      nested.push({
+        type: "array",
+        name: name.replace(/\+?=$/, ""),
+        append: name.endsWith("+="),
+        words: inner.flatMap((item) => (item.type === "command" ? item.words : [])),
+      });
+      word = undefined;
+      i = end < 0 ? text.length : end;
+    } else if (c === "(" && word && !words.length && /^\(\s*\)/.test(text.slice(i))) {
+      // The body follows as ordinary commands, so a later call adds nothing new.
+      nested.push({ type: "function", name: literal(word) ?? "" });
+      word = undefined;
+      i = text.indexOf(")", i) + 1;
     } else if (c === "(" && !word) {
       endCommand();
       items.push({ type: "open" });
+      depth++;
       i++;
-    } else if (c === ")" && !word?.length) {
-      endCommand();
-      items.push({ type: "close" });
+    } else if (c === ")" && depth === 0) {
+      // The end of a pattern in a `case` block.
+      words = [];
+      word = undefined;
       i++;
     } else if (c === ")") {
       endCommand();
       items.push({ type: "close" });
+      depth--;
+      i++;
+    } else if (c === "*" || c === "?") {
+      add({ text: GLOB + c });
       i++;
     } else if (c === " " || c === "\t") {
       endWord();
@@ -163,6 +271,8 @@ export function parseShell(source: string): ShellItem[] {
       i++;
     }
   }
+  if (inTest) endWord();
+  if (inTest) unreadable(source);
   endCommand();
   return items;
 }
@@ -183,37 +293,64 @@ function skipTarget(text: string, start: number): number {
   return i;
 }
 
-/** `open` is the index of "(". Returns the index after its partner. */
-function matchParen(text: string, open: number): number {
+/** `open` is the index of the opening bracket. Returns the index after its partner, or -1. */
+function matchParen(text: string, open: number, opening = "(", closing = ")"): number {
   let depth = 0;
   for (let i = open; i < text.length; i++) {
     const c = text[i];
-    if (c === "'" || c === '"') {
+    if (c === "\\") i++;
+    else if (c === "'") {
       const end = text.indexOf(c, i + 1);
-      if (end < 0) return text.length;
+      if (end < 0) return -1;
       i = end;
-    } else if (c === "(") depth++;
-    else if (c === ")" && --depth === 0) return i + 1;
+    } else if (c === '"') {
+      for (i++; i < text.length && text[i] !== '"'; i++) {
+        if (text[i] === "\\") i++;
+        else if (text.startsWith("$(", i)) {
+          const end = matchParen(text, i + 1);
+          if (end < 0) return -1;
+          i = end - 1;
+        }
+      }
+    } else if (c === "#" && /\s/.test(text[i - 1] ?? "") && opening === "(") {
+      const end = text.indexOf("\n", i);
+      if (end < 0) return -1;
+      i = end;
+    } else if (c === opening) depth++;
+    else if (c === closing && --depth === 0) return i + 1;
   }
-  return text.length;
+  return -1;
 }
 
 function literal(word: Word): string | undefined {
-  return word.every((part) => "text" in part) ? word.map((p) => (p as { text: string }).text).join("") : undefined;
+  return word.every((part) => "text" in part) ? withoutGlobMarks(word.map((p) => (p as { text: string }).text).join("")) : undefined;
 }
 
 export const textWord = (text: string): Word => {
-  const parts = text.split(MARK);
+  const parts = text.split(MARK); // Odd entries are the unresolved ones.
   return parts.map((part, i) => (i % 2 ? { unknown: part } : { text: part }));
 };
 
 /** Fill in known variables. An unquoted variable can become several words, or none. */
-export function evaluate(word: Word, env: Record<string, string>): string[] {
+export function evaluate(word: Word, env: Record<string, string>, arrays: Record<string, string[] | undefined> = {}): string[] {
   const out: string[] = [];
   let current: string | undefined;
   for (const part of word) {
     if ("text" in part) current = (current ?? "") + part.text;
     else if ("unknown" in part) current = (current ?? "") + MARK + part.unknown + MARK;
+    else if ("array" in part) {
+      const values = arrays[part.array];
+      if (!values) current = `${current ?? ""}${MARK}\${${part.array}[@]}${MARK}`;
+      else {
+        values.forEach((value, i) => {
+          if (i > 0) {
+            out.push(current ?? "");
+            current = undefined;
+          }
+          current = (current ?? "") + value;
+        });
+      }
+    }
     else {
       const value = env[part.variable];
       if (value === undefined) current = `${current ?? ""}${MARK}$${part.variable}${MARK}`;

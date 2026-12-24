@@ -1,8 +1,11 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import picomatch from "picomatch";
+import type { TrackedFiles } from "./files.js";
 import type { Package, Packages } from "./packages.js";
-import { evaluate, isUnresolved, markExpressions, parseShell, showWord, textWord, type ShellItem } from "./shell.js";
+import { toPosix } from "./paths.js";
+import { parsePowerShell } from "./powershell.js";
+import { mentionsRunner, Scripts, TEST_FILE } from "./scripts.js";
+import { evaluate, isShellGlob, isUnresolved, markExpressions, parseShell, showWord, textWord, withoutGlobMarks, type ShellItem } from "./shell.js";
 import type { RunnerCall, RunnerPlugin } from "./types.js";
 
 export interface Resolved {
@@ -20,6 +23,18 @@ interface State {
   cwd: string;
   env: Env;
   cwdUnknown?: boolean;
+  arrays?: Record<string, string[] | undefined>;
+  /** Functions defined earlier in the same script. */
+  functions?: Set<string>;
+  /** `shopt -s globstar` was used, so `**` covers any depth. */
+  globstar?: boolean;
+}
+
+export interface Context {
+  env?: Env;
+  cwdUnknown?: boolean;
+  /** As written in the workflow, or PowerShell for a Windows job. */
+  shell?: string;
 }
 
 const words = (text: string): Set<string> => new Set(text.trim().split(/\s+/));
@@ -34,13 +49,14 @@ const HARMLESS = words(`
   set sha256sum shasum shellcheck shift shopt sleep sort source ssh stat strip sudo-apt sum sysctl systemctl tail tar tee
   terraform test touch tr trap tree true tsc tsup typeset ulimit umask uname uniq unset unzip uv uvx vercel wait wc wget
   where which whoami wrangler xz yamllint yes yq zip changeset semantic-release size-limit knip publint attw madge dpdm
-  license-checker cspell markdownlint stylelint commitlint lint-staged husky typedoc flow vite rollup esbuild webpack swc rimraf
+  license-checker cspell markdownlint stylelint commitlint lint-staged husky typedoc ctest flow depcruise swift xcodebuild xcrun codesign setup launchctl defaults osascript vite rollup esbuild webpack swc rimraf
   orphan-tests mkdirp copyfiles cpx shx del-cli wait-on actionlint zizmor rg popd typos lychee pkg-pr-new nuxi sort-package-json ncu`);
 
 /** Test tools without a runner plugin. */
 const OTHER_RUNNERS = words(`playwright cypress mocha ava tap jasmine karma wtr web-test-runner wdio testcafe nightwatch qunit
   uvu tape borp poku react-scripts craco detox storybook-test test-storybook stryker cucumber-js ng lage lerna turbo nx
-  wireit moon rush just task make bazel bazelisk earthly act docker docker-compose podman mise`);
+  wireit moon rush just task make bazel bazelisk earthly act mise`);
+const CONTAINERS = words("docker docker-compose podman buildah nerdctl");
 
 const TASK_RUNNERS = words("turbo nx lerna lage make just task rush moon wireit ng");
 const SAFE_TASK = /^(build|lint|format|fmt|type-?check|types|clean|dev|start|docs?|compile|codegen|generate|install|deploy|publish|release|prepare|login|link|prune|version|changed|ls|list|show|reset|daemon|telemetry)([:_-](?!.*test).*)?$/i;
@@ -53,22 +69,40 @@ const PM_COMMANDS = words(`install i ci clean-install ic install-clean add remov
 const DENO_SAFE = words("fmt lint check publish cache info install doc compile bundle upgrade types coverage add remove outdated --version");
 const VITE_PLUS_SAFE = words("fmt lint check build dev pack preview install add remove update env --version");
 
-const MENTIONS_TESTS = /vitest|jest|playwright|cypress|mocha|\btests?\b|node\s+--test/i;
-const STARTS_COMMANDS = /\b(npm|pnpm|yarn|npx|bunx?|turbo|nx)\b.*\b(run|exec|t|test\S*)\b/;
-const INNER_RUNNER = /\b(vitest|jest|playwright)\b|\b(npm|pnpm|yarn)\s+(run\s+)?t(est)?\b/;
+const INTERPRETER = /^(node|tsx|ts-node|bash|sh|zsh|pwsh|powershell|python[\d.]*|py|zx|esno|jiti|electron)$/;
+const RUNS_JS = /^(node|tsx|ts-node|esno|jiti|electron)$/;
+/** PowerShell's own commands, such as `Test-Path`. */
+const CMDLET = /^[A-Z][A-Za-z]*-[A-Z]\w+$/;
+const CMDLET_STARTS_PROGRAMS = /^(Start-Process|Start-Job|Invoke-Expression|Invoke-Command)$/;
+const TEST_ARGUMENT = /^(run-?)?(unit-?|e2e-?|integration-?)?tests?([:_-].*)?$/i;
 
 export class Resolver {
   constructor(
     private root: string,
     private packages: Packages,
     private runners: RunnerPlugin[],
-  ) {}
+    private tracked: TrackedFiles,
+  ) {
+    this.localScripts = new Scripts(root);
+  }
+
+  private localScripts: Scripts;
 
   /** Follow shell text down to the runner commands it starts. */
-  resolve(run: string, cwd: string, env: Env = {}, cwdUnknown = false): Resolved {
+  resolve(run: string, cwd: string, { env = {}, cwdUnknown = false, shell = "bash" }: Context = {}): Resolved {
     const out: Resolved = { calls: [], unclear: [], unrelated: new Set(), scripts: new Set() };
-    const marked = Object.fromEntries(Object.entries(env).map(([key, value]) => [key, markExpressions(value)]));
-    this.items(parseShell(run), { cwd, env: marked, cwdUnknown }, [], out);
+    const known: Env = { GITHUB_WORKSPACE: toPosix(this.root), ...env };
+    const marked = Object.fromEntries(Object.entries(known).map(([key, value]) => [key, markExpressions(value)]));
+    const program = shell.split(" ")[0]!;
+    if (/^(python|node|perl|ruby)/.test(program)) {
+      // The step is a program in another language.
+      if (mentionsRunner(run)) out.unclear.push({ command: `${program} script`, cwd, problem: `inline ${program} code may run tests` });
+      return out;
+    }
+    const text = program === "cmd" ? run.replace(/^\s*@?(rem\b|::).*$/gim, "") : run;
+    const items = /^(pwsh|powershell)$/.test(program) ? parsePowerShell(run) : parseShell(text);
+    const globstar = /\bshopt\s+-s\s+(\w+\s+)*globstar\b/.test(run);
+    this.items(items, { cwd, env: marked, cwdUnknown, globstar }, [], out);
     return out;
   }
 
@@ -79,36 +113,51 @@ export class Resolver {
   }
 
   private items(items: ShellItem[], start: State, stack: string[], out: Resolved): void {
-    let state: State = { ...start, env: { ...start.env } };
+    let state: State = { ...start, env: { ...start.env }, arrays: {}, functions: new Set(start.functions) };
+    const assigned = new Set<string>();
+    /** A variable set twice may depend on a condition, so its value is not known. */
+    const assign = (target: State, values: Env): void => {
+      for (const [name, value] of Object.entries(values)) {
+        const before = target.env[name];
+        const changed = assigned.has(name) && before !== value;
+        if (changed && before !== undefined && before.length > 500) continue; // Already unknown.
+        target.env[name] = changed ? markExpressions(`\${{ ${showWord(before ?? "")} or ${showWord(value)} }}`) : value;
+        assigned.add(name);
+      }
+    };
     const saved: State[] = [];
     const pushed: State[] = [];
     for (const item of items) {
       if (item.type === "open") saved.push({ ...state, env: { ...state.env } });
       else if (item.type === "close") state = saved.pop() ?? state;
-      else {
-        const line = item.words.flatMap((word) => evaluate(word, state.env));
+      else if (item.type === "function") state.functions!.add(item.name);
+      else if (item.type === "array") {
+        const again = item.append || item.name in state.arrays!;
+        state.arrays![item.name] = again ? undefined : item.words.flatMap((word) => evaluate(word, state.env, state.arrays));
+      } else {
+        const line = item.words.flatMap((word) => evaluate(word, state.env, state.arrays));
         const name = line[0];
-        if (name === "cd" || name === "pushd" || name === "Set-Location") {
-          if (name === "pushd") pushed.push(state);
+        if (name === "cd" || name === "pushd" || name === "Set-Location" || name === "Push-Location") {
+          if (name === "pushd" || name === "Push-Location") pushed.push(state);
           const target = line.slice(1).find((word) => !word.startsWith("-")) ?? ".";
           state = isUnresolved(target)
             ? { ...state, cwdUnknown: true }
             : { ...state, cwd: path.resolve(state.cwd, target) };
-        } else if (name === "popd") {
+        } else if (name === "popd" || name === "Pop-Location") {
           state = { ...(pushed.pop() ?? state), env: state.env };
         } else if (name === "export") {
-          Object.assign(state.env, assignments(line.slice(1)).env);
+          assign(state, assignments(line.slice(1)).env);
         } else {
           const { env, rest } = assignments(line);
           if (rest.length) this.command(rest, { ...state, env: { ...state.env, ...env } }, stack, out);
-          else Object.assign(state.env, env);
+          else assign(state, env);
         }
       }
     }
   }
 
   private command(line: string[], state: State, stack: string[], out: Resolved): void {
-    const full = showWord(line.join(" "));
+    const full = showWord(line.join(" ")).replaceAll(`${toPosix(this.root)}/`, "");
     const unclear = (problem: string): void => {
       out.unclear.push({ command: full, cwd: state.cwdUnknown ? this.root : state.cwd, problem });
     };
@@ -116,19 +165,31 @@ export class Resolver {
       const { env, rest: command } = assignments(rest);
       if (command.length) this.command(command, { ...state, ...change, env: { ...state.env, ...env } }, stack, out);
     };
-    const first = line[0]!;
-    const args = line.slice(1);
-
-    if (isUnresolved(first)) return unclear("the program name is only known when CI runs");
-    if (line.some((word) => isUnresolved(word) && INNER_RUNNER.test(word))) return unclear("a test command is nested inside $(...)");
+    // `$RUNNER_TEMP/gitleaks` is still recognisable by its last part.
+    const known = isUnresolved(line[0]!) ? /[\\/]([\w.-]+)$/.exec(line[0]!)?.[1] : line[0]!;
+    if (known === undefined) {
+      // `$SUDO bash x.sh`: the unknown part only wraps a command that is known.
+      if (line[1] && (INTERPRETER.test(line[1]) || /^(npm|npx|pnpm|yarn|bun)$/.test(line[1]))) return next(line.slice(1));
+      const text = showWord(line[0]!);
+      const computed = /\$\(| or /.test(text) && !mentionsRunner(line.join(" "));
+      if (computed || /python/i.test(text) || /\.py$/.test(line[1] ?? "")) return void out.unrelated.add(full);
+      return unclear("the program name is only known when CI runs");
+    }
+    const first = withoutGlobMarks(known);
+    const args = line.slice(1).flatMap((word) => this.expandGlob(word, state));
+    if (state.functions?.has(first)) return;
     const name = programName(first);
 
     // Wrappers: the real command comes later on the line.
     switch (name) {
       case "cross-env":
       case "cross-env-shell":
-      case "env":
         return next(dropFlags(args));
+      case "env": {
+        const rest = [...args];
+        while (rest[0]?.startsWith("-")) if (/^(-u|--unset|-C|--chdir|-S)$/.test(rest.shift()!)) rest.shift();
+        return rest.length ? next(rest) : void out.unrelated.add(full);
+      }
       case "sudo":
       case "exec":
       case "nohup":
@@ -139,9 +200,22 @@ export class Resolver {
       case "nyc":
       case "dotenvx":
       case "stdbuf":
+      case "setsid":
+      case "caffeinate":
+      case "call":
         return next(dropFlags(args).filter((word, i) => !(name === "dotenvx" && i === 0 && word === "run")));
-      case "timeout":
-        return next(dropFlags(args).slice(1));
+      case "timeout": {
+        const rest = [...args];
+        while (rest[0]?.startsWith("-")) if (/^(-k|-s|--kill-after|--signal)$/.test(rest.shift()!)) rest.shift();
+        return next(rest.slice(1));
+      }
+      case "doppler":
+      case "op":
+      case "infisical":
+      case "with-env": {
+        const split = args.indexOf("--");
+        return split >= 0 ? next(args.slice(split + 1)) : void out.unrelated.add(full);
+      }
       case "dotenv":
       case "env-cmd": {
         const split = args.indexOf("--");
@@ -212,23 +286,82 @@ export class Resolver {
       if (call.problem) return unclear(call.problem);
       const open = call.args.find(isUnresolved);
       if (open) return unclear(`${showWord(open)} is only known when CI runs`);
-      const env = Object.fromEntries(Object.entries(state.env).filter(([, value]) => !isUnresolved(value)));
+      const env = Object.fromEntries(
+        Object.entries(state.env).filter(([key, value]) => !isUnresolved(value) && !/^GITHUB_(WORKSPACE|ACTION_PATH)$/.test(key)),
+      );
       out.calls.push({ call: { ...call, env }, command: full });
       return;
     }
 
-    const problem = this.suspicion(name, first, args, state.cwd);
+    if (INTERPRETER.test(name) || /[\\/]/.test(first)) {
+      const script = this.localScript(name, first, args, state);
+      if (script?.runs) {
+        out.calls.push({ call: { runner: "node", cwd: state.cwd, args: [script.runs], env: {} }, command: full });
+        return;
+      }
+      if (script) {
+        // `node wrapper.mjs -- pnpm test` starts the command after `--`.
+        const split = args.indexOf("--");
+        const inner = split < 0 ? [] : args.slice(split + 1);
+        if (inner[0] && !inner[0].startsWith("-")) return next(inner);
+        return script.problem ? unclear(script.problem) : void out.unrelated.add(full);
+      }
+    }
+    const problem = this.suspicion(name, args);
     if (problem) unclear(problem);
     else out.unrelated.add(full);
   }
 
+  /** The shell replaces an unquoted pattern with matching files, or keeps it if there are none. */
+  private expandGlob(word: string, state: State): string[] {
+    const plain = withoutGlobMarks(word);
+    if (!isShellGlob(word) || isUnresolved(word) || state.cwdUnknown) return [plain];
+    // Without globstar, `**` means the same as `*`.
+    const found = this.tracked.match(state.globstar ? plain : plain.replace(/\*\*+/g, "*"), state.cwd);
+    return found.length ? found.map((file) => relativeTo(state.cwd, path.join(this.root, file))) : [plain];
+  }
+
+  /** Looks at `node script.mjs` and `./script.sh`. Undefined if no script file is named. */
+  private localScript(name: string, first: string, args: string[], state: State): { runs?: string; problem?: string } | undefined {
+    const interpreted = INTERPRETER.test(name);
+    const isPython = /^py/.test(name);
+    if (isPython && args.some((word) => /^-\w*m$/.test(word))) return {};
+    if (args[0] === "--check") return {};
+    const word = interpreted ? args.find((arg) => !arg.startsWith("-")) : first;
+    const inline = interpreted && args.some((arg) => /^(-\w*[cep]|--eval|--print|-Command)$/.test(arg));
+    if (inline || word === undefined) return mentionsRunner(args.join(" ")) && !isPython && /spawn|exec/.test(args.join(" ")) ? { problem: "inline code may run tests" } : {};
+
+    let file = path.resolve(state.cwd, word);
+    if (isUnresolved(word)) {
+      // `$SOME_FOLDER/script.sh` can often be recognised by its name.
+      const base = /[\\/]([\w.-]+)$/.exec(word)?.[1];
+      const same = base === undefined ? [] : this.tracked.named(base);
+      if (same.length !== 1) return isPython ? {} : { problem: `${showWord(word)} is only known when CI runs` };
+      file = path.join(this.root, same[0]!);
+    }
+    if (RUNS_JS.test(name) && TEST_FILE.test(file) && this.tracked.has(file)) {
+      return state.cwdUnknown ? { problem: "the folder is only known when CI runs" } : { runs: toPosix(file) };
+    }
+    const answer = this.localScripts.mayRunTests(file, state.cwd);
+    if (answer === undefined) {
+      const mentions = !isPython && (mentionsRunner([word, ...args].join(" ")) || /test/i.test(path.basename(word)));
+      return mentions ? { problem: `script ${showWord(word)} could not be read` } : {};
+    }
+    return answer ? { problem: `script ${showWord(word)} may run tests` } : {};
+  }
+
   /** Why an unknown command might run tests, or undefined if it looks unrelated. */
-  private suspicion(name: string, first: string, args: string[], cwd: string): string | undefined {
-    if (HARMLESS.has(name)) return undefined;
+  private suspicion(name: string, args: string[]): string | undefined {
+    if (HARMLESS.has(name) || name.startsWith("%")) return undefined;
+    const text = args.join(" ");
+    if (CMDLET.test(name)) return CMDLET_STARTS_PROGRAMS.test(name) && mentionsRunner(text) ? `${name} may run tests` : undefined;
+    if (CONTAINERS.has(name) && !args.some((word) => /^(run|exec|up|build|start)$/.test(word))) return undefined;
+    if (CONTAINERS.has(name)) return mentionsRunner(text) || args.some((word) => TEST_ARGUMENT.test(word)) ? `${name} may run tests in a container` : undefined;
     if (TASK_RUNNERS.has(name)) {
       const tasks = args.filter((word, i) => !word.startsWith("-") && !/^(--filter|-F|--projects?|-p|-C|--cwd)$/.test(args[i - 1] ?? "") && !/^(run|run-many|affected|exec)$/.test(word));
       const targets = args.flatMap((word) => /^--targets?=(.+)$/.exec(word)?.[1]?.split(",") ?? []);
-      const all = targets.length ? targets : tasks;
+      // Lerna has its own commands, whose arguments are not tasks.
+      const all = targets.length ? targets : name === "lerna" && !/^(run|exec)$/.test(args[0] ?? "") ? tasks.slice(0, 1) : tasks;
       if (all.length && all.every((task) => SAFE_TASK.test(task.split(/[#:]/).at(-1)!) && !/test/i.test(task))) return undefined;
       return `${name} starts commands this tool cannot follow`;
     }
@@ -236,21 +369,7 @@ export class Resolver {
       if (args[0] && /^(install|build|login|version|--version|setup|push|pull|run-server|verify|info|cache)/.test(args[0])) return undefined;
       return `${name} is not supported`;
     }
-
-    const interpreter = /^(node|tsx|ts-node|bash|sh|zsh|pwsh|powershell|python3?|zx|esno|jiti)$/.test(name);
-    if (interpreter && args.some((word) => /^--test($|=|-)/.test(word))) return "the Node.js test runner is not supported";
-    const script = interpreter ? args.find((word) => !word.startsWith("-")) : /[\\/]/.test(first) ? first : undefined;
-    if (script !== undefined) {
-      if (isUnresolved(script)) return `${showWord(script)} is only known when CI runs`;
-      const text = readScript(path.resolve(cwd, script))?.replace(/\/\*[\s\S]*?\*\/|^\s*(\/\/|#).*$/gm, "");
-      if (text === undefined) return MENTIONS_TESTS.test([script, ...args].join(" ")) ? `script ${script} could not be read` : undefined;
-      if (/test/i.test(path.basename(script)) || MENTIONS_TESTS.test(text) || STARTS_COMMANDS.test(text)) {
-        return `script ${script} may run tests`;
-      }
-      return undefined;
-    }
-    if (interpreter) return MENTIONS_TESTS.test(args.join(" ")) ? "inline code may run tests" : undefined;
-    return /test|spec/i.test([name, ...args].join(" ")) ? `${name} is not a known command` : undefined;
+    return /test|spec/i.test(name) || args.some((word) => TEST_ARGUMENT.test(word)) ? `${name} is not a known command` : undefined;
   }
 
   private execute(args: string[], next: (rest: string[]) => void, unclear: (problem: string) => void): void {
@@ -383,7 +502,7 @@ export class Resolver {
       for (const pkg of filters.length || recursive ? targets : [undefined]) next([name, ...extra], { cwd: pkg?.dir ?? cwd });
       return;
     }
-    if (ifPresent) return void out.unrelated.add(full);
+    if (ifPresent || (SAFE_TASK.test(name) && !/test/i.test(name))) return void out.unrelated.add(full);
     unclear(`there is no script called ${name}`);
   }
 
@@ -481,11 +600,4 @@ function toRegExp(name: string): RegExp | undefined {
   } catch {
     return undefined;
   }
-}
-
-function readScript(file: string): string | undefined {
-  for (const name of [file, `${file}.js`, `${file}.ts`, `${file}.mjs`, path.join(file, "index.js")]) {
-    if (existsSync(name) && statSync(name).isFile()) return readFileSync(name, "utf8");
-  }
-  return undefined;
 }

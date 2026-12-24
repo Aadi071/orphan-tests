@@ -1,10 +1,12 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { trackedFiles } from "../src/candidates.js";
+import { TrackedFiles } from "../src/files.js";
 import { Packages } from "../src/packages.js";
 import { relative } from "../src/paths.js";
 import { Resolver } from "../src/resolve.js";
 import { jest } from "../src/runners/jest.js";
+import { nodeTest } from "../src/runners/node.js";
 import { vitest } from "../src/runners/vitest.js";
 import { repo } from "./fixture.js";
 
@@ -18,14 +20,27 @@ const root = repo({
   "packages/skip/package.json": { name: "skip", scripts: { test: "jest skip" } },
   "build.js": "console.log(1)",
   "commented.js": "/* runs in the test job */\n// test\nconsole.log(1)",
-  "tests.js": "require('child_process')",
+  "tests.js": "require('child_process').spawn('npx', ['vitest'])",
+  "lib/a.test.mjs": "",
+  "lib/deep/er/b.test.mjs": "",
+  "reads-tests.mjs": "import fs from 'node:fs'; fs.readdirSync('tests'); console.log('vitest')",
+  "spawns-git.mjs": "import { execSync } from 'node:child_process'; execSync('git log')",
+  "indirect.mjs": "import './lib/run.mjs'",
+  "lib/run.mjs": "import { spawnSync } from 'child_process'; spawnSync('pnpm', ['test'])",
+  "imports-test.mjs": "import './lib/a.test.mjs'",
+  "calls.sh": "echo hi\n./deeper.sh",
+  "deeper.sh": "npx jest",
+  "plain.sh": "echo test\ngit push",
+  "tool.py": "print('run jest')",
 });
-const resolver = new Resolver(root, new Packages(root, trackedFiles(root)), [vitest, jest]);
+const tracked = trackedFiles(root);
+const files = new TrackedFiles(root, tracked);
+const resolver = new Resolver(root, new Packages(root, tracked), [vitest, jest, nodeTest(root, files)], files);
 
-function calls(run: string, env: Record<string, string> = {}): string[] {
-  return resolver.resolve(run, root, env).calls.map(({ call }) => `${relative(root, call.cwd)}: ${[call.runner, ...call.args].join(" ")}`);
+function calls(run: string, env: Record<string, string> = {}, shell = "bash"): string[] {
+  return resolver.resolve(run, root, { env, shell }).calls.map(({ call }) => `${relative(root, call.cwd)}: ${[call.runner, ...call.args].join(" ")}`);
 }
-const unclear = (run: string): string[] => resolver.resolve(run, root).unclear.map((item) => item.problem);
+const unclear = (run: string, shell = "bash"): string[] => resolver.resolve(run, root, { shell }).unclear.map((item) => item.problem);
 
 describe("commands that reach a runner", () => {
   it.each<[string, string[]]>([
@@ -69,13 +84,49 @@ describe("commands that reach a runner", () => {
     expect(unclear(run)).toEqual([]);
   });
 
+  it.each<[string, string[]]>([
+    ["echo $(npx jest a)", [".: jest a"]],
+    ["if [[ -n $X && ( $Y == jest || a < b ) ]]; then jest a; fi", [".: jest a"]],
+    ["(( n > 1 )) && jest a", [".: jest a"]],
+    ["case $X in\n  test-*) jest a ;;\n  *) jest b ;;\nesac", [".: jest a", ".: jest b"]],
+    ["case $X in a|test-b) jest a;; (c | d)\n jest b;; esac; jest c", [".: jest a", ".: jest b", ".: jest c"]],
+    ["env -u TOKEN A=1 jest a", [".: jest a"]],
+    ["test_it() {\n  jest a\n}\ntest_it", [".: jest a"]],
+    ["function test_it {\n  jest a\n}\ntest_it x", [".: jest a"]],
+    ['ARGS=(\n  --ci # why\n  "a b"\n)\njest "${ARGS[@]}" c', [".: jest --ci a b c"]],
+    ["X=$(cat <<<\"it's\"); jest a", [".: jest a"]],
+    ["jest lib/**/*.test.mjs", [".: jest lib/**/*.test.mjs"]],
+    ["jest ./lib/*.test.mjs", [".: jest lib/a.test.mjs"]],
+    ["shopt -s globstar\njest lib/**/*.test.mjs", [".: jest lib/a.test.mjs lib/deep/er/b.test.mjs"]],
+    ["jest 'lib/**/*.test.mjs'", [".: jest lib/**/*.test.mjs"]],
+    ["node --import tsx --test --test-reporter spec lib/a.test.mjs", [".: node lib/a.test.mjs"]],
+    ["node spawns-git.mjs --flag -- npx jest a", [".: jest a"]],
+    ["timeout -k 5 10m jest a", [".: jest a"]],
+    ["cd $GITHUB_WORKSPACE/packages/one && jest", ["packages/one: jest"]],
+  ])("reads shell syntax: %s", (run, expected) => {
+    expect(calls(run)).toEqual(expected);
+    expect(unclear(run)).toEqual([]);
+  });
+
+  it.each<[string, string[]]>([
+    ['$env:CI = "1"\nnpx jest a', [".: jest a"]],
+    ['if (Test-Path "test") { npx jest a } else { Write-Host "no tests; npx jest b" }', [".: jest a"]],
+    ["$out = npx jest a `\n  b\nif ($LASTEXITCODE -ne 0) { throw 'tests failed' }", [".: jest a b"]],
+    ["Set-Location packages\\one\nnpx jest", ["packages/one: jest"]],
+    ["# npx jest no\n<# npx jest no #>\n@'\nnpx jest no\n'@ | Set-Content x\n& npx jest a 2>&1 | Out-Null", [".: jest a"]],
+    ["foreach ($t in @('a', 'b')) { Write-Host $t }", []],
+  ])("reads PowerShell: %s", (run, expected) => {
+    expect(calls(run, {}, "pwsh")).toEqual(expected);
+    expect(unclear(run, "pwsh")).toEqual([]);
+  });
+
   it("uses known variables", () => {
     expect(calls("jest $ARGS", { ARGS: "a b" })).toEqual([".: jest a b"]);
     expect(calls("export D=a; jest $D")).toEqual([".: jest a"]);
   });
 
   it("passes the environment on", () => {
-    const [found] = resolver.resolve("A=1 jest", root, { B: "2", C: "${{ secrets.C }}" }).calls;
+    const [found] = resolver.resolve("A=1 jest", root, { env: { B: "2", C: "${{ secrets.C }}" } }).calls;
     expect(found?.call.env).toEqual({ A: "1", B: "2" });
   });
 });
@@ -86,17 +137,23 @@ describe("commands that are unclear", () => {
     "nx affected -t lint test",
     "make",
     "npx playwright test",
-    "node --test",
     "node tests.js",
     "jest ${{ inputs.path }}",
     "jest $UNKNOWN",
     "cd $DIR && jest",
     "$RUNNER test",
-    "echo $(npx jest)",
     "npm run missing",
     "pnpm --filter '...[origin/main]' test",
     "jest --findRelatedTests a.js",
     "some-test-tool",
+    "node indirect.mjs",
+    "node imports-test.mjs",
+    "bash calls.sh",
+    "bash $DIR/calls.sh",
+    "docker run image npm test",
+    'if x; then T=a; else T=b; fi\njest $T',
+    "A=(a)\nA+=(b)\njest ${A[@]}",
+    "echo $(npx jest",
     "bun test",
     "deno task test",
     "vp test --run",
@@ -107,7 +164,7 @@ describe("commands that are unclear", () => {
 });
 
 describe("commands that are unrelated", () => {
-  it.each(["npx turbo run build lint --filter web", "npx playwright install --with-deps", "node build.js", "pnpm install", "npx tsc", "npx orphan-tests --format github", "echo $(pnpm store path)", "npm run missing --if-present", "npm clean-install", "npm stage publish test.tgz", "bun commented.js", "bun run build.js", "deno publish", "vp lint test", "pnpm --filter ${{ x }} run build"])(
+  it.each(["npx turbo run build lint --filter web", "npx playwright install --with-deps", "node build.js", "pnpm install", "node reads-tests.mjs", "node spawns-git.mjs", "bash plain.sh", "python tool.py", "python -m pytest tests", "docker rm test-db", "npx tsc", "npx orphan-tests --format github", "echo $(pnpm store path)", "npm run missing --if-present", "npm clean-install", "npm stage publish test.tgz", "bun commented.js", "bun run build.js", "deno publish", "vp lint test", "pnpm --filter ${{ x }} run build"])(
     "%s",
     (run) => {
       expect(calls(run)).toEqual([]);

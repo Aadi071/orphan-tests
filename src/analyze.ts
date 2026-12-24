@@ -6,10 +6,12 @@ import picomatch from "picomatch";
 import { findCandidates, isExcluded, repoRoot, trackedFiles } from "./candidates.js";
 import { githubActions } from "./ci/github.js";
 import { CONFIG_NAME, loadConfig } from "./config.js";
+import { TrackedFiles } from "./files.js";
 import { Packages, type Package } from "./packages.js";
-import { isInside, pathKey, relative } from "./paths.js";
+import { pathKey, relative } from "./paths.js";
 import { Resolver, scriptId, type Resolved } from "./resolve.js";
 import { jest } from "./runners/jest.js";
+import { nodeTest } from "./runners/node.js";
 import { vitest } from "./runners/vitest.js";
 import {
   SetupError,
@@ -34,6 +36,7 @@ export interface Options {
 
 const OTHER_CI = /^(\.gitlab-ci\.ya?ml|\.circleci\/config\.yml|azure-pipelines\.ya?ml|Jenkinsfile|\.travis\.yml|bitbucket-pipelines\.yml|\.buildkite\/.+)$/;
 const PARALLEL = 4;
+const MAX_COMMANDS = 10;
 
 interface Listing {
   call: RunnerCall;
@@ -56,12 +59,13 @@ export async function analyze(options: Options): Promise<Report> {
   const root = repoRoot(options.dir);
   const config = loadConfig(root, options.configFile);
   const plugins = [...(options.plugins ?? []), ...(await loadPlugins(root, config.plugins))];
-  const runners = [...plugins.flatMap((plugin) => plugin.runners ?? []), vitest, jest];
   const ci = [...plugins.flatMap((plugin) => plugin.ci ?? []), githubActions];
 
   const tracked = trackedFiles(root);
+  const index = new TrackedFiles(root, tracked);
+  const runners = [...plugins.flatMap((plugin) => plugin.runners ?? []), vitest, jest, nodeTest(root, index)];
   const packages = new Packages(root, tracked);
-  const resolver = new Resolver(root, packages, runners);
+  const resolver = new Resolver(root, packages, runners, index);
   const warnings: string[] = [];
   const notes = new Set<string>();
 
@@ -80,6 +84,7 @@ export async function analyze(options: Options): Promise<Report> {
   let unclear: Unclear[] = [];
   const unrelated = new Set<string>();
   const calledScripts = new Set<string>();
+  const resolvedBefore = new Map<string, Resolved>();
   for (const command of dedupe(commands)) {
     if (command.trigger === "never") continue;
     const { source } = command;
@@ -88,7 +93,18 @@ export async function analyze(options: Options): Promise<Report> {
       unclear.push({ command: command.run, cwd: command.cwd, problem: command.problem, source, automatic: isAutomatic });
       continue;
     }
-    const resolved = resolver.resolve(command.run, command.cwd, command.env, command.cwdUnknown);
+    const { env, shell, cwdUnknown } = command;
+    // The same step often appears in many jobs and matrix entries.
+    const same = JSON.stringify([command.run, command.cwd, env, shell, cwdUnknown]);
+    let resolved = resolvedBefore.get(same);
+    if (!resolved) {
+      resolved = resolver.resolve(command.run, command.cwd, {
+        ...(env && { env }),
+        ...(shell && { shell }),
+        ...(cwdUnknown && { cwdUnknown }),
+      });
+      resolvedBefore.set(same, resolved);
+    }
     resolved.unrelated.forEach((text) => unrelated.add(text));
     resolved.scripts.forEach((id) => calledScripts.add(id));
     unclear.push(...resolved.unclear.map((item) => ({ ...item, source, automatic: isAutomatic })));
@@ -103,7 +119,7 @@ export async function analyze(options: Options): Promise<Report> {
       }
     }
   }
-  unclear = clearReplaced(unclear, config, warnings);
+  unclear = clearReplaced(withoutRepeats(unclear), config, warnings);
 
   // Ask each runner for its list.
   const lister = new Lister(runners);
@@ -147,6 +163,7 @@ export async function analyze(options: Options): Promise<Report> {
     return automatic.has(key) || manual.has(key);
   };
   const candidates = tracked.filter((file) => named.has(file) || (!isExcluded(file) && listed(file)));
+  const doubtsAbout = doubtFinder(unclear);
   const ignoredBy = ignoreMatcher(config, tracked, warnings);
   const results = candidates.map((file): FileResult => {
     const absolute = path.join(root, file);
@@ -156,10 +173,8 @@ export async function analyze(options: Options): Promise<Report> {
     if (automatic.has(key)) return { path: file, status: "runs" };
     const workflows = manual.get(key);
     // For a file that a manual workflow runs, only an automatic command could change the answer.
-    const doubts = unclear.filter((item) => isInside(item.cwd, absolute) && (item.automatic || !workflows));
-    if (doubts.length) {
-      return result(file, "unconfirmed", { code: "unclear-command", commands: [...new Set(doubts.map((item) => item.command))] });
-    }
+    const doubts = doubtsAbout(absolute, !workflows);
+    if (doubts.length) return result(file, "unconfirmed", { code: "unclear-command", commands: doubts });
     if (workflows) return result(file, "manual-only", { code: "only-manual-workflow", workflows: [...workflows] });
     return result(file, "never-runs", { code: "no-command-lists-it" });
   });
@@ -200,6 +215,45 @@ const callKey = ({ runner, cwd, args, env }: RunnerCall): string =>
 
 function dedupe(commands: CiCommand[]): CiCommand[] {
   return [...new Map(commands.map((command) => [JSON.stringify(command), command])).values()];
+}
+
+function withoutRepeats(unclear: Unclear[]): Unclear[] {
+  const first = new Map<string, Unclear>();
+  for (const item of unclear) {
+    const key = JSON.stringify([item.command, item.cwd, item.problem]);
+    const known = first.get(key);
+    if (known) known.automatic ||= item.automatic;
+    else first.set(key, { ...item });
+  }
+  return [...first.values()];
+}
+
+/** Finds the unclear commands that may run a file: those in its folder or a folder above it. */
+function doubtFinder(unclear: Unclear[]): (file: string, includeManual: boolean) => string[] {
+  const byFolder = new Map<string, Unclear[]>();
+  for (const item of unclear) {
+    const key = pathKey(item.cwd);
+    byFolder.set(key, [...(byFolder.get(key) ?? []), item]);
+  }
+  const known = new Map<string, string[]>();
+  return (file, includeManual) => {
+    const start = path.dirname(file);
+    const key = `${start}\0${includeManual}`;
+    let commands = known.get(key);
+    if (!commands) {
+      const found = new Set<string>();
+      for (let dir = start; ; dir = path.dirname(dir)) {
+        const folder = pathKey(dir);
+        for (const item of byFolder.get(folder) ?? []) {
+          if (item.automatic || includeManual) found.add(item.command);
+        }
+        if (path.dirname(dir) === dir) break;
+      }
+      commands = [...found].slice(0, MAX_COMMANDS);
+      known.set(key, commands);
+    }
+    return commands;
+  };
 }
 
 /** Lists files once per distinct call. */
