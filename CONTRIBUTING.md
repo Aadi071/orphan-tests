@@ -23,6 +23,7 @@ npm run build && node dist/cli.js path/to/a/repo
 | `src/ci/github.ts` | Reads GitHub Actions workflows |
 | `src/shell.ts`, `src/powershell.ts` | Split shell text into commands |
 | `src/resolve.ts` | Follows scripts and wrappers to a runner, and decides what is unclear |
+| `src/turbo.ts` | Follows `turbo run` through `turbo.json` to package scripts |
 | `src/scripts.ts` | Reads local scripts to see if they could start tests |
 | `src/runners/` | Gets the file lists of Vitest, Jest and `node --test` |
 | `src/analyze.ts` | Compares the lists and gives reasons |
@@ -35,4 +36,4 @@ Tests create small git repos, each showing one real situation. See `test/fixture
 
 - A command that is reported as unclear but could be understood
 - Programs that can never run tests, for the `HARMLESS` list in `src/resolve.ts`
-- A [plugin](docs/plugins.md) for Playwright, Turbo, Nx or another CI system
+- A [plugin](docs/plugins.md) for Playwright, Nx or another CI system

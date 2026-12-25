@@ -6,6 +6,7 @@ import { toPosix } from "./paths.js";
 import { parsePowerShell } from "./powershell.js";
 import { mentionsRunner, Scripts, TEST_FILE } from "./scripts.js";
 import { evaluate, isShellGlob, isUnresolved, markExpressions, parseShell, showWord, textWord, withoutGlobMarks, type ShellItem } from "./shell.js";
+import { Turbo } from "./turbo.js";
 import type { RunnerCall, RunnerPlugin } from "./types.js";
 
 export interface Resolved {
@@ -84,9 +85,11 @@ export class Resolver {
     private tracked: TrackedFiles,
   ) {
     this.localScripts = new Scripts(root);
+    this.turbo = new Turbo(packages);
   }
 
   private localScripts: Scripts;
+  private turbo: Turbo;
 
   /** Follow shell text down to the runner commands it starts. */
   resolve(run: string, cwd: string, { env = {}, cwdUnknown = false, shell = "bash" }: Context = {}): Resolved {
@@ -276,6 +279,13 @@ export class Resolver {
       case "vp":
         if (VITE_PLUS_SAFE.has(args[0] ?? "")) return void out.unrelated.add(full);
         return unclear("vp is not supported");
+      case "turbo": {
+        const steps = state.cwdUnknown ? "the folder is only known when CI runs" : this.turbo.plan(args, state.cwd);
+        if (typeof steps === "string") return this.suspicion(name, args) ? unclear(steps) : void out.unrelated.add(full);
+        if (!steps.length) out.unrelated.add(full);
+        for (const { pkg, script, args: extra } of steps) this.script(pkg, script, extra, state, stack, out);
+        return;
+      }
     }
 
     for (const runner of this.runners) {

@@ -11,7 +11,10 @@ export interface Package {
   /** Relative to the repo root. */
   path: string;
   name: string;
+  version: string;
   scripts: Record<string, string>;
+  /** Names and version ranges, development dependencies included. */
+  dependencies: Record<string, string>;
   workspaces: string[];
 }
 
@@ -65,7 +68,11 @@ function readPackage(root: string, dir: string): Package | undefined {
   try {
     const data = JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8").replace(/^\uFEFF/, "")) as {
       name?: string;
+      version?: string;
       scripts?: Record<string, string>;
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+      optionalDependencies?: Record<string, string>;
       workspaces?: string[] | { packages?: string[] };
     };
     const declared = Array.isArray(data.workspaces) ? data.workspaces : (data.workspaces?.packages ?? []);
@@ -73,7 +80,9 @@ function readPackage(root: string, dir: string): Package | undefined {
       dir,
       path: relative(root, dir),
       name: data.name ?? "",
+      version: data.version ?? "",
       scripts: data.scripts ?? {},
+      dependencies: { ...data.devDependencies, ...data.optionalDependencies, ...data.dependencies },
       workspaces: [...declared, ...pnpmWorkspaces(dir)],
     };
   } catch {
