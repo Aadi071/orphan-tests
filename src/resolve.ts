@@ -183,6 +183,7 @@ export class Resolver {
     if (state.functions?.has(first)) return;
     const name = programName(first);
 
+    let shellFile = line[0];
     // Wrappers: the real command comes later on the line.
     switch (name) {
       case "cross-env":
@@ -226,7 +227,22 @@ export class Resolver {
       }
       case "bash":
       case "sh":
-      case "zsh":
+      case "zsh": {
+        // Only options before the file belong to the interpreter. Later flags are script arguments.
+        let i = 0;
+        while (args[i]?.startsWith("-")) {
+          const flag = args[i++]!;
+          if (flag === "--") break;
+          const value = args[i];
+          if (/^-\w*c\w*$/.test(flag) && value !== undefined) return this.items(parseShell(value), state, stack, out);
+          if (/^-[eux]*o$/.test(flag) && value === "pipefail") i++;
+          else if (!/^-[eux]+$/.test(flag) && args.some((word) => word.endsWith(".sh"))) {
+            return unclear("the shell options may change how the script runs");
+          }
+        }
+        shellFile = args[i];
+        break;
+      }
       case "pwsh":
       case "powershell": {
         const flag = args.findIndex((word) => /^-\w*c$/.test(word));
@@ -304,6 +320,16 @@ export class Resolver {
     }
 
     if (INTERPRETER.test(name) || /[\\/]/.test(first)) {
+      if (shellFile?.endsWith(".sh")) {
+        if (state.cwdUnknown || isUnresolved(shellFile)) return unclear("the shell script path is only known when CI runs");
+        const file = path.resolve(state.cwd, shellFile);
+        const id = `shell:${file}`;
+        if (stack.includes(id)) return unclear(`script ${shellFile} calls itself`);
+        const items = this.tracked.has(file) ? this.localScripts.simpleShell(file) : undefined;
+        if (!items) return unclear(`could not follow shell script ${shellFile}`);
+        // A child shell starts in the caller's directory. Its cd and assignments stay local.
+        return this.items(items, { cwd: state.cwd, env: state.env }, [...stack, id], out);
+      }
       const script = this.localScript(name, first, args, state);
       if (script?.runs) {
         out.calls.push({ call: { runner: "node", cwd: state.cwd, args: [script.runs], env: {} }, command: full });
@@ -552,7 +578,12 @@ export class Resolver {
 
   private script(pkg: Package, name: string, extra: string[], state: State, stack: string[], out: Resolved): void {
     const id = scriptId(pkg, name);
-    if (stack.includes(id)) return; // The script calls itself.
+    if (stack.includes(id)) {
+      if (stack.some((entry) => entry.startsWith("shell:"))) {
+        out.unclear.push({ command: name, cwd: pkg.dir, problem: `script ${name} calls itself through a shell script` });
+      }
+      return;
+    }
     for (const part of [`pre${name}`, name, `post${name}`]) {
       const text = pkg.scripts[part];
       if (text === undefined) continue;

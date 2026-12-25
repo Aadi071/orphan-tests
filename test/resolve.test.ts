@@ -14,7 +14,7 @@ import { repo } from "./fixture.js";
 const root = repo({
   "package.json": {
     workspaces: ["packages/*", "!packages/skip"],
-    scripts: { test: "vitest run", "test:a": "jest a", "test:b": "jest b", all: "run-s test:*", pretest: "jest pre", build: "node build.js" },
+    scripts: { cycle: "./package-cycle.sh", test: "vitest run", "test:a": "jest a", "test:b": "jest b", all: "run-s test:*", pretest: "jest pre", build: "node build.js" },
   },
   "packages/one/package.json": { name: "@x/one", scripts: { test: "jest one" } },
   "packages/two/package.json": { name: "@x/two", scripts: { test: "jest two" } },
@@ -31,6 +31,17 @@ const root = repo({
   "imports-test.mjs": "import './lib/a.test.mjs'",
   "calls.sh": "echo hi\n./deeper.sh",
   "deeper.sh": "npx jest",
+  "scripts/ci.sh": "#!/usr/bin/env bash\nset -eu\ncd packages/one && npm test",
+  "args.sh": 'npx vitest run "$1"',
+  "branch.sh": "case unit in unit) npx vitest run ;; esac",
+  "function.sh": "run() { npx jest; }\nrun",
+  "loop.sh": "sh again.sh",
+  "again.sh": "./loop.sh",
+  "package-cycle.sh": "npm run cycle",
+  "conditional.sh": "if true; then npx vitest run; fi",
+  "dynamic.sh": "echo $1\nnpx vitest run",
+  "other.sh": "#!/usr/bin/env python\nnpx vitest run",
+  "scoped.sh": "export FLAVOR=inner\nnpx jest",
   "plain.sh": "echo test\ngit push",
   "tool.py": "print('run jest')",
 });
@@ -55,6 +66,12 @@ describe("commands that reach a runner", () => {
     ["cross-env TZ=UTC NODE_ENV=test jest a", [".: jest a"]],
     ["CI=1 jest 'a b'", [".: jest a b"]],
     ["bash -c 'cd packages/one && jest'", ["packages/one: jest"]],
+    ["bash calls.sh", [".: jest"]],
+    ["bash -eo pipefail ./calls.sh", [".: jest"]],
+    ["bash -e -o pipefail -- ./calls.sh", [".: jest"]],
+    ["bash ./calls.sh -c unrelated", [".: jest"]],
+    ["./scripts/ci.sh; jest after", ["packages/one: jest one", ".: jest after"]],
+    ["sh scripts/ci.sh && sh scripts/ci.sh", ["packages/one: jest one", "packages/one: jest one"]],
     ["(cd packages/one && jest x); jest y", ["packages/one: jest x", ".: jest y"]],
     ["if [ -f x ]; then\n  jest a \\\n    b\nfi", [".: jest a b"]],
     ["jest a > log.txt 2>&1 | tee out", [".: jest a"]],
@@ -153,8 +170,19 @@ describe("commands that are unclear", () => {
     "some-test-tool",
     "node indirect.mjs",
     "node imports-test.mjs",
-    "bash calls.sh",
     "bash $DIR/calls.sh",
+    "./args.sh unit",
+    "bash ./args.sh -c unrelated",
+    "bash -o unknown ./calls.sh",
+    "bash branch.sh",
+    "sh function.sh",
+    "./loop.sh",
+    "npm run cycle",
+    "bash -n calls.sh",
+    "./conditional.sh",
+    "./dynamic.sh",
+    "./other.sh",
+    "./missing.sh",
     "docker run image npm test",
     'if x; then T=a; else T=b; fi\njest $T',
     "A=(a)\nA+=(b)\njest ${A[@]}",
@@ -176,6 +204,11 @@ describe("commands that are unrelated", () => {
       expect(unclear(run)).toEqual([]);
     },
   );
+});
+
+it("keeps changes to the shell script environment local", () => {
+  const resolved = resolver.resolve("./scoped.sh; jest", root, { env: { FLAVOR: "outer" } });
+  expect(resolved.calls.map(({ call }) => call.env?.FLAVOR)).toEqual(["inner", "outer"]);
 });
 
 it("keeps paths absolute", () => {
