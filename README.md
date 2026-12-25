@@ -85,15 +85,16 @@ Optional file `orphan-tests.config.json` in the repo root:
 - **Shells:** bash and PowerShell steps, including arrays, functions and nested commands.
 - **File patterns:** in bash, an unquoted `tests/**/*.test.js` reaches only one folder deep. Files missed this way are reported.
 - **CI:** GitHub Actions, including matrix values, local reusable workflows and local composite actions.
-- **Scripts:** npm, pnpm and yarn scripts at any depth, workspaces and filters, and common wrappers such as `npx`, `cross-env`, `npm-run-all` and `concurrently`.
+- **Scripts:** simple local `.sh` files, npm, pnpm and yarn scripts at any depth, workspaces and filters, and common wrappers such as `npx`, `cross-env`, `npm-run-all` and `concurrently`.
 - **Turbo:** `turbo run` is followed through `turbo.json` to the package scripts it starts, including `dependsOn`, `--filter`, package configurations and arguments after `--`.
 
-Nx, Cypress, `make` and custom scripts lead to `unconfirmed`, never to a guess. Use `commands` with `replaces` to settle them.
+Nx, Cypress, `make` and scripts the tool cannot follow lead to `unconfirmed`, never to a guess. Use `commands` with `replaces` to settle them.
 
 ## Limits
 
 - Vitest, Jest and Playwright are asked for their own file lists. Playwright starts no browser, web server or global setup for this. Node cannot list its tests without running them, so for `node --test` its documented patterns are matched against the files in Git.
-- A local script is read, together with the files it uses, to see if it can start a test runner. If it can, it is reported as unclear.
+- Local `.sh` files are read without executing them. Plain commands such as `cd web && npm test` are followed. Functions, `case`, positional arguments such as `$1` and recursive calls stay unconfirmed.
+- Other local scripts are read together with the files they use. If they could start a test runner, they are reported as unclear.
 - Conditions such as `if: github.ref == ...`, and branch or path filters, are assumed to pass. `--verbose` lists the `if` conditions.
 - Turbo's `--affected` and Git filters such as `[main]` are read as every package, because each one changes at some point.
 - Turbo hides environment variables that `turbo.json` does not list. This is not checked, so a test config that needs one may be read differently.

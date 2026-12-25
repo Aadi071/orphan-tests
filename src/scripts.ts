@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { isInside } from "./paths.js";
+import { isInside, realpath } from "./paths.js";
+import { parseShell, type ShellItem } from "./shell.js";
 
 /** `.test.` and `.spec.` files, in any script language. */
 export const TEST_FILE = /\.(test|spec)\.[\w.-]+$/;
@@ -27,6 +28,26 @@ export class Scripts {
   private known = new Map<string, boolean>();
 
   constructor(private root: string) {}
+
+  /** Only follow literal commands. The general CI parser also visits conditional and function bodies. */
+  simpleShell(file: string): ShellItem[] | undefined {
+    let source: string;
+    try {
+      if (!isInside(realpath(this.root), realpath(file)) || !isFile(file)) return;
+      source = readFileSync(file, "utf8");
+    } catch {
+      return;
+    }
+    if (source.startsWith("#!") && !/^#!.*\b(?:bash|sh|zsh)\b/.test(source)) return;
+    const text = withoutComments(source, file);
+    if (/(?:^|[\n;&|])\s*(?:case|if|for|while|until|function|source|\.|eval|exec|exit|return)(?:\s|$)/.test(text)) return;
+    const items = parseShell(text);
+    for (const item of items) {
+      if (item.type !== "command") return;
+      if (item.words.some((word) => word.some((part) => !("text" in part)))) return;
+    }
+    return items;
+  }
 
   /** Undefined when the script does not exist. */
   mayRunTests(file: string, cwd: string): boolean | undefined {

@@ -130,10 +130,20 @@ describe("F6 reasons", () => {
 });
 
 describe("F7 doubt", () => {
-  it("reports unconfirmed for an unknown shell script", async () => {
+  it("follows a local shell script to its runner", async () => {
+    const { status, report } = await check({
+      [CI]: workflow("./scripts/ci.sh"),
+      "scripts/ci.sh": "npx vitest run",
+      "a.test.ts": vitestFile,
+    });
+    expect(status).toEqual({ "a.test.ts": "runs" });
+    expect(exitCode(report)).toBe(0);
+  });
+
+  it("reports unconfirmed when the shell script chooses a runner at runtime", async () => {
     const { status, report } = await check({
       [CI]: workflow("./run.sh"),
-      "run.sh": "npx vitest run $1",
+      "run.sh": 'case "$1" in unit) npx vitest run ;; esac',
       "a.test.ts": vitestFile,
     });
     expect(status).toEqual({ "a.test.ts": "unconfirmed" });
