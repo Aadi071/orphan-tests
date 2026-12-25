@@ -5,7 +5,7 @@ import { afterAll } from "vitest";
 import { analyze } from "../src/analyze.js";
 import type { Report, Status } from "../src/types.js";
 
-// Inside this project, so that fixtures find its installed Vitest and Jest.
+// Inside this project, so that fixtures find its installed Vitest, Jest and Playwright.
 // Not a dot folder, because Jest patterns skip those.
 const HOME = path.resolve(import.meta.dirname, "../tmp-fixtures");
 const created: string[] = [];

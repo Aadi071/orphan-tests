@@ -7,6 +7,7 @@ import { relative } from "../src/paths.js";
 import { Resolver } from "../src/resolve.js";
 import { jest } from "../src/runners/jest.js";
 import { nodeTest } from "../src/runners/node.js";
+import { playwright } from "../src/runners/playwright.js";
 import { vitest } from "../src/runners/vitest.js";
 import { repo } from "./fixture.js";
 
@@ -35,7 +36,7 @@ const root = repo({
 });
 const tracked = trackedFiles(root);
 const files = new TrackedFiles(root, tracked);
-const resolver = new Resolver(root, new Packages(root, tracked), [vitest, jest, nodeTest(root, files)], files);
+const resolver = new Resolver(root, new Packages(root, tracked), [vitest, jest, playwright, nodeTest(root, files)], files);
 
 function calls(run: string, env: Record<string, string> = {}, shell = "bash"): string[] {
   return resolver.resolve(run, root, { env, shell }).calls.map(({ call }) => `${relative(root, call.cwd)}: ${[call.runner, ...call.args].join(" ")}`);
@@ -79,6 +80,8 @@ describe("commands that reach a runner", () => {
     ['pnpm run "/^test:.*/"', [".: jest a", ".: jest b"]],
     ["npm cit", [".: jest pre", ".: vitest"]],
     ["bunx jest a && bun jest b", [".: jest a", ".: jest b"]],
+    ["npx playwright test a --shard=1/2", [".: playwright a"]],
+    ["npx @playwright/test@1.60 test a", [".: playwright a"]],
   ])("%s", (run, expected) => {
     expect(calls(run)).toEqual(expected);
     expect(unclear(run)).toEqual([]);
@@ -136,7 +139,9 @@ describe("commands that are unclear", () => {
     "npx turbo run test",
     "nx affected -t lint test",
     "make",
-    "npx playwright test",
+    "npx cypress run",
+    "npx playwright $COMMAND",
+    "npx playwright test --project=$BROWSER",
     "node tests.js",
     "jest ${{ inputs.path }}",
     "jest $UNKNOWN",
@@ -164,7 +169,7 @@ describe("commands that are unclear", () => {
 });
 
 describe("commands that are unrelated", () => {
-  it.each(["npx turbo run build lint --filter web", "npx playwright install --with-deps", "node build.js", "pnpm install", "node reads-tests.mjs", "node spawns-git.mjs", "bash plain.sh", "python tool.py", "python -m pytest tests", "docker rm test-db", "npx tsc", "npx orphan-tests --format github", "echo $(pnpm store path)", "npm run missing --if-present", "npm clean-install", "npm stage publish test.tgz", "bun commented.js", "bun run build.js", "deno publish", "vp lint test", "pnpm --filter ${{ x }} run build"])(
+  it.each(["npx turbo run build lint --filter web", "npx playwright install --with-deps", "npx playwright merge-reports --reporter html ./all", "node build.js", "pnpm install", "node reads-tests.mjs", "node spawns-git.mjs", "bash plain.sh", "python tool.py", "python -m pytest tests", "docker rm test-db", "npx tsc", "npx orphan-tests --format github", "echo $(pnpm store path)", "npm run missing --if-present", "npm clean-install", "npm stage publish test.tgz", "bun commented.js", "bun run build.js", "deno publish", "vp lint test", "pnpm --filter ${{ x }} run build"])(
     "%s",
     (run) => {
       expect(calls(run)).toEqual([]);

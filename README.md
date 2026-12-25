@@ -2,7 +2,7 @@
 
 Find test files that no CI job runs, and learn why.
 
-A green tick only covers the tests that CI actually starts. A test in the wrong folder, a mistyped path filter or a script nobody calls can leave files that never run, and nothing warns you. `orphan-tests` reads your GitHub Actions workflows, follows them down to Vitest, Jest and `node --test`, and compares the files they run with the test files in your repo.
+A green tick only covers the tests that CI actually starts. A test in the wrong folder, a mistyped path filter or a script nobody calls can leave files that never run, and nothing warns you. `orphan-tests` reads your GitHub Actions workflows, follows them down to Vitest, Jest, Playwright and `node --test`, and compares the files they run with the test files in your repo.
 
 ```
 $ npx orphan-tests
@@ -23,7 +23,7 @@ It never runs your tests and never writes to your repo.
 
 ## Use it
 
-You need Node 22.12 or newer, and your project's dependencies must be installed. If your test config imports built files, build the project first. Listing files loads that config, so **only run it on projects you trust**.
+You need Node 22.12 or newer, and your project's dependencies must be installed. If your test config imports built files, build the project first. Listing files loads that config, and for Playwright also the test files, so **only run it on projects you trust**.
 
 ```sh
 npx orphan-tests
@@ -81,23 +81,24 @@ Optional file `orphan-tests.config.json` in the repo root:
 
 ## What it understands
 
-- **Runners:** Vitest 2.1 or newer, Jest, and Node's own `node --test`.
+- **Runners:** Vitest 2.1 or newer, Jest, Playwright 1.30 or newer, and Node's own `node --test`.
 - **Shells:** bash and PowerShell steps, including arrays, functions and nested commands.
 - **File patterns:** in bash, an unquoted `tests/**/*.test.js` reaches only one folder deep. Files missed this way are reported.
 - **CI:** GitHub Actions, including matrix values, local reusable workflows and local composite actions.
 - **Scripts:** npm, pnpm and yarn scripts at any depth, workspaces and filters, and common wrappers such as `npx`, `cross-env`, `npm-run-all` and `concurrently`.
 - **Turbo:** `turbo run` is followed through `turbo.json` to the package scripts it starts, including `dependsOn`, `--filter`, package configurations and arguments after `--`.
 
-Nx, Playwright, `make` and custom scripts lead to `unconfirmed`, never to a guess. Use `commands` with `replaces` to settle them.
+Nx, Cypress, `make` and custom scripts lead to `unconfirmed`, never to a guess. Use `commands` with `replaces` to settle them.
 
 ## Limits
 
-- Vitest and Jest are asked for their own file lists. Node cannot list its tests without running them, so for `node --test` its documented patterns are matched against the files in Git.
+- Vitest, Jest and Playwright are asked for their own file lists. Playwright starts no browser, web server or global setup for this. Node cannot list its tests without running them, so for `node --test` its documented patterns are matched against the files in Git.
 - A local script is read, together with the files it uses, to see if it can start a test runner. If it can, it is reported as unclear.
 - Conditions such as `if: github.ref == ...`, and branch or path filters, are assumed to pass. `--verbose` lists the `if` conditions.
 - Turbo's `--affected` and Git filters such as `[main]` are read as every package, because each one changes at some point.
 - Turbo hides environment variables that `turbo.json` does not list. This is not checked, so a test config that needs one may be read differently.
-- Tests skipped inside a file (`test.skip`, `-t`) are not detected.
+- Tests skipped inside a file (`test.skip`, `test.only`, `-t`) are not detected. Playwright's `--grep` is followed.
+- A Playwright file that only creates its tests when a secret is set looks empty here, because secrets are not known.
 - Unknown programs with no sign of running tests are assumed to be unrelated. `--verbose` lists them.
 - Yarn Plug'n'Play is not supported yet.
 

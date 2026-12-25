@@ -142,7 +142,7 @@ describe("F7 doubt", () => {
 
   it("limits the doubt to the folder of the command", async () => {
     const { status, report } = await check({
-      [CI]: workflow(["cd web && playwright test", "npx vitest run nothing-else"]),
+      [CI]: workflow(["cd web && cypress run", "npx vitest run nothing-else"]),
       "web/a.test.ts": vitestFile,
       "api/b.test.ts": vitestFile,
     });

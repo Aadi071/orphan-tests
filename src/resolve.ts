@@ -54,7 +54,7 @@ const HARMLESS = words(`
   orphan-tests mkdirp copyfiles cpx shx del-cli wait-on actionlint zizmor rg popd typos lychee pkg-pr-new nuxi sort-package-json ncu`);
 
 /** Test tools without a runner plugin. */
-const OTHER_RUNNERS = words(`playwright cypress mocha ava tap jasmine karma wtr web-test-runner wdio testcafe nightwatch qunit
+const OTHER_RUNNERS = words(`cypress mocha ava tap jasmine karma wtr web-test-runner wdio testcafe nightwatch qunit
   uvu tape borp poku react-scripts craco detox storybook-test test-storybook stryker cucumber-js ng lage lerna turbo nx
   wireit moon rush just task make bazel bazelisk earthly act mise`);
 const CONTAINERS = words("docker docker-compose podman buildah nerdctl");
@@ -598,6 +598,7 @@ const dropFlags = (args: string[]): string[] => {
 
 /** `./node_modules/.bin/jest.cmd` and `vitest@3` become `jest` and `vitest`. */
 function programName(word: string): string {
+  if (/^@playwright\/test(@|$)/.test(word)) return "playwright";
   const base = word.replaceAll("\\", "/").split("/").at(-1)!;
   if (word.startsWith("@") && !word.startsWith("@/")) return base.split("@")[0]!;
   return base.replace(/\.(cmd|exe|ps1)$/i, "").replace(/(?<=.)@.*$/, "");

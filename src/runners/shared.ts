@@ -26,13 +26,13 @@ export interface Installed {
   bin: string;
 }
 
-/** Find a runner the way Node does: in this folder's node_modules, then upwards. */
-export function findInstalled(name: string, cwd: string): Installed {
+/** Find a program the way Node does: in this folder's node_modules, then upwards. */
+export function findInstalled(name: string, cwd: string, packages = [name]): Installed {
   let lockfile: string | undefined;
   for (let dir = cwd; ; dir = path.dirname(dir)) {
-    const home = path.join(dir, "node_modules", name);
-    const manifest = path.join(home, "package.json");
-    if (existsSync(manifest)) {
+    const home = packages.map((pkg) => path.join(dir, "node_modules", pkg)).find((folder) => existsSync(path.join(folder, "package.json")));
+    if (home) {
+      const manifest = path.join(home, "package.json");
       const { version, bin } = JSON.parse(readFileSync(manifest, "utf8")) as {
         version: string;
         bin: string | Record<string, string>;
