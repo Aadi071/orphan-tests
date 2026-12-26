@@ -33,7 +33,8 @@ export function parseShell(source: string): ShellItem[] {
   const items: ShellItem[] = [];
   let words: Word[] = [];
   let word: Word | undefined;
-  let heredocs: string[] = [];
+  /** Heredocs whose text starts on the next line. `from` is where the commands of this line start. */
+  let heredocs: { end: string; from: number }[] = [];
   /** Commands inside `$(...)`, which run before the command around them. */
   let nested: ShellItem[] = [];
   let depth = 0;
@@ -191,13 +192,17 @@ export function parseShell(source: string): ShellItem[] {
     } else if (c === "\n") {
       endCommand();
       i++;
-      for (const end of heredocs) {
+      for (const { end, from } of heredocs) {
+        const start = i;
+        let bodyEnd = i;
         while (i < text.length) {
           const stop = text.indexOf("\n", i);
           const line = text.slice(i, stop < 0 ? text.length : stop);
           i = stop < 0 ? text.length : stop + 1;
           if (line.trim() === end) break;
+          bodyEnd = i;
         }
+        feedShell(items.slice(from), text.slice(start, bodyEnd));
       }
       heredocs = [];
     } else if (c === "<" || c === ">" || (c === "&" && next === ">")) {
@@ -209,7 +214,7 @@ export function parseShell(source: string): ShellItem[] {
       if (/^<<-?\s*$/.test(operator)) {
         const tag = /^['"]?(\w+)['"]?/.exec(text.slice(i));
         if (tag) {
-          heredocs.push(tag[1]!);
+          heredocs.push({ end: tag[1]!, from: items.length });
           i += tag[0].length;
         }
       } else if (!/&\d?-?\s*$/.test(operator) || operator.startsWith("&")) {
@@ -275,6 +280,19 @@ export function parseShell(source: string): ShellItem[] {
   if (inTest) unreadable(source);
   endCommand();
   return items;
+}
+
+/** A shell that reads its commands from a heredoc runs them, the same as with `-c`. */
+function feedShell(items: ShellItem[], body: string): void {
+  for (const item of items) {
+    if (item.type !== "command") continue;
+    const line = item.words.map((word) => literal(word) ?? "");
+    const at = line.findIndex((word) => /^(.*\/)?(ba|z)?sh$/.test(word));
+    const rest = line.slice(at + 1);
+    if (at < 0 || !(rest.includes("-s") || rest.every((word) => /^-(?!\w*c$)|^pipefail$/.test(word)))) continue;
+    item.words.splice(at + 1, 0, [{ text: "-c" }], [{ text: body }]);
+    return;
+  }
 }
 
 /** Skip a redirect target, including quotes. */
