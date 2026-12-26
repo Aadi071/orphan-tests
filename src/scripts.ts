@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { isInside, realpath } from "./paths.js";
-import { parseShell, type ShellItem } from "./shell.js";
+import { literal, parseShell, type ShellItem } from "./shell.js";
 
 /** `.test.` and `.spec.` files, in any script language. */
 export const TEST_FILE = /\.(test|spec)\.[\w.-]+$/;
@@ -23,14 +23,20 @@ const PACKAGE_TEST = /\b(npm|pnpm|yarn|bun|npx|bunx|turbo|nx|vp|deno|make)\b[^;]
 
 export const mentionsRunner = (text: string): boolean => RUNNER.test(text) || PACKAGE_TEST.test(text);
 
+/** Commands that are harmless themselves, but can start another one, as in `find . -exec npx jest {} +`. */
+const STARTS_ANOTHER = /^(command|builtin|find|ssh)\s/;
+
 /** Decides whether a local script could start JavaScript tests, by reading it and the files it uses. */
 export class Scripts {
   private known = new Map<string, boolean>();
 
   constructor(private root: string) {}
 
-  /** Only follow literal commands. The general CI parser also visits conditional and function bodies. */
-  simpleShell(file: string): ShellItem[] | undefined {
+  /**
+   * Only follow literal commands. The general CI parser also visits conditional and function bodies.
+   * `shell` is the program that runs the file, when the command names it.
+   */
+  simpleShell(file: string, shell?: string): ShellItem[] | undefined {
     let source: string;
     try {
       if (!isInside(realpath(this.root), realpath(file)) || !isFile(file)) return;
@@ -40,11 +46,17 @@ export class Scripts {
     }
     if (source.startsWith("#!") && !/^#!.*\b(?:bash|sh|zsh)\b/.test(source)) return;
     const text = withoutComments(source, file);
-    if (/(?:^|[\n;&|])\s*(?:case|if|for|while|until|function|source|\.|eval|exec|exit|return)(?:\s|$)/.test(text)) return;
+    if (/(?:^|[\n;&|({!])\s*(?:case|if|for|while|until|function|source|\.|eval|exec|exit|return)(?:\s|$)/.test(text)) return;
+    // There, `**` covers any depth. Read as `*`, deeper files would look like files that never run.
+    const zsh = shell ? shell === "zsh" : /^#!.*\bzsh\b/.test(source);
+    if (/\bglobstar\b/.test(text) || (zsh && text.includes("**"))) return;
     const items = parseShell(text);
     for (const item of items) {
       if (item.type !== "command") return;
-      if (item.words.some((word) => word.some((part) => !("text" in part)))) return;
+      const words = item.words.map(literal);
+      if (words.includes(undefined)) return;
+      const line = words.join(" ");
+      if (STARTS_ANOTHER.test(line) && mentionsRunner(line)) return;
     }
     return items;
   }

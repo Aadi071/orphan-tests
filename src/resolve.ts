@@ -71,6 +71,7 @@ const DENO_SAFE = words("fmt lint check publish cache info install doc compile b
 const VITE_PLUS_SAFE = words("fmt lint check build dev pack preview install add remove update env --version");
 
 const INTERPRETER = /^(node|tsx|ts-node|bash|sh|zsh|pwsh|powershell|python[\d.]*|py|zx|esno|jiti|electron)$/;
+const SHELL = /^(ba|z)?sh$/;
 const RUNS_JS = /^(node|tsx|ts-node|esno|jiti|electron)$/;
 /** PowerShell's own commands, such as `Test-Path`. */
 const CMDLET = /^[A-Z][A-Za-z]*-[A-Z]\w+$/;
@@ -181,11 +182,12 @@ export class Resolver {
       return unclear("the program name is only known when CI runs");
     }
     const first = withoutGlobMarks(known);
-    const args = line.slice(1).flatMap((word) => this.expandGlob(word, state));
+    let args = line.slice(1).flatMap((word) => this.expandGlob(word, state));
     if (state.functions?.has(first)) return;
     const name = programName(first);
 
-    let shellFile = line[0];
+    /** The script to follow, unless something about it is uncertain. */
+    let shellFile: string | undefined = line[0];
     // Wrappers: the real command comes later on the line.
     switch (name) {
       case "cross-env":
@@ -242,17 +244,18 @@ export class Resolver {
       case "zsh": {
         // Only options before the file belong to the interpreter. Later flags are script arguments.
         let i = 0;
-        while (args[i]?.startsWith("-")) {
+        let plain = true;
+        while (/^[-+]/.test(args[i] ?? "")) {
           const flag = args[i++]!;
           if (flag === "--") break;
           const value = args[i];
           if (/^-\w*c\w*$/.test(flag) && value !== undefined) return this.items(parseShell(value), state, stack, out);
-          if (/^-[eux]*o$/.test(flag) && value === "pipefail") i++;
-          else if (!/^-[eux]+$/.test(flag) && args.some((word) => word.endsWith(".sh"))) {
-            return unclear("the shell options may change how the script runs");
-          }
+          if (/^[-+]\w*o$/i.test(flag)) i++;
+          // Other options may change how the script runs.
+          plain &&= /^-[eux]+$/.test(flag) || (/^-[eux]*o$/.test(flag) && value === "pipefail");
         }
-        shellFile = args[i];
+        args = args.slice(i);
+        shellFile = plain ? args[0] : undefined;
         break;
       }
       case "pwsh":
@@ -332,16 +335,14 @@ export class Resolver {
     }
 
     if (INTERPRETER.test(name) || /[\\/]/.test(first)) {
-      if (shellFile?.endsWith(".sh")) {
-        if (state.cwdUnknown || isUnresolved(shellFile)) return unclear("the shell script path is only known when CI runs");
+      if (shellFile?.endsWith(".sh") && !state.cwdUnknown && !isUnresolved(shellFile)) {
         const file = path.resolve(state.cwd, shellFile);
         const id = `shell:${file}`;
-        if (stack.includes(id)) return unclear(`script ${shellFile} calls itself`);
-        const items = this.tracked.has(file) ? this.localScripts.simpleShell(file) : undefined;
-        if (!items) return unclear(`could not follow shell script ${shellFile}`);
+        const items = !stack.includes(id) && this.tracked.has(file) ? this.localScripts.simpleShell(file, SHELL.test(name) ? name : undefined) : undefined;
         // A child shell starts in the caller's directory. Its cd and assignments stay local.
-        return this.items(items, { cwd: state.cwd, env: state.env }, [...stack, id], out);
+        if (items) return this.items(items, { cwd: state.cwd, env: state.env }, [...stack, id], out);
       }
+      // A script that cannot be followed is only unclear when it could run tests at all.
       const script = this.localScript(name, first, args, state);
       if (script?.runs) {
         out.calls.push({ call: { runner: "node", cwd: state.cwd, args: [script.runs], env: {} }, command: full });
@@ -383,7 +384,8 @@ export class Resolver {
     if (isPython && args.some((word) => /^-\w*m$/.test(word))) return {};
     if (args[0] === "--check") return {};
     const word = interpreted ? args.find((arg) => !arg.startsWith("-")) : first;
-    const inline = interpreted && args.some((arg) => /^(-\w*[cep]|--eval|--print|-Command)$/.test(arg));
+    // For a shell, `args` starts at the file.
+    const inline = interpreted && !SHELL.test(name) && args.some((arg) => /^(-\w*[cep]|--eval|--print|-Command)$/.test(arg));
     if (inline || word === undefined) return mentionsRunner(args.join(" ")) && !isPython && /spawn|exec/.test(args.join(" ")) ? { problem: "inline code may run tests" } : {};
 
     let file = path.resolve(state.cwd, word);
