@@ -106,6 +106,9 @@ describe("commands that reach a runner", () => {
     ["node spawns-git.mjs --flag -- npx jest a", [".: jest a"]],
     ["timeout -k 5 10m jest a", [".: jest a"]],
     ["cd $GITHUB_WORKSPACE/packages/one && jest", ["packages/one: jest"]],
+    ["bash <<'X'\ncd packages/one\nnpx jest a\nX\njest b", ["packages/one: jest a", ".: jest b"]],
+    ["sudo bash -eo pipefail <<X | tee log\njest a\nX", [".: jest a"]],
+    ["cat <<X | sh -s -- arg\njest a\nX", [".: jest a"]],
   ])("reads shell syntax: %s", (run, expected) => {
     expect(calls(run)).toEqual(expected);
     expect(unclear(run)).toEqual([]);
@@ -162,6 +165,9 @@ describe("commands that are unclear", () => {
     "bun test",
     "deno task test",
     "vp test --run",
+    "git diff --name-only | xargs npx jest",
+    "ls | xargs -0n 1 -P 4 --max-procs 2 npx jest",
+    "trap 'cd packages/one && npm test' EXIT",
   ])("%s", (run) => {
     expect(calls(run)).toEqual([]);
     expect(unclear(run)).toHaveLength(1);
@@ -169,7 +175,7 @@ describe("commands that are unclear", () => {
 });
 
 describe("commands that are unrelated", () => {
-  it.each(["npx turbo run build lint --filter web", "npx playwright install --with-deps", "npx playwright merge-reports --reporter html ./all", "node build.js", "pnpm install", "node reads-tests.mjs", "node spawns-git.mjs", "bash plain.sh", "python tool.py", "python -m pytest tests", "docker rm test-db", "npx tsc", "npx orphan-tests --format github", "echo $(pnpm store path)", "npm run missing --if-present", "npm clean-install", "npm stage publish test.tgz", "bun commented.js", "bun run build.js", "deno publish", "vp lint test", "pnpm --filter ${{ x }} run build"])(
+  it.each(["npx turbo run build lint --filter web", "npx playwright install --with-deps", "npx playwright merge-reports --reporter html ./all", "node build.js", "pnpm install", "node reads-tests.mjs", "node spawns-git.mjs", "bash plain.sh", "python tool.py", "python -m pytest tests", "docker rm test-db", "npx tsc", "npx orphan-tests --format github", "echo $(pnpm store path)", "npm run missing --if-present", "npm clean-install", "npm stage publish test.tgz", "bun commented.js", "bun run build.js", "deno publish", "vp lint test", "pnpm --filter ${{ x }} run build", "ls | xargs -I {} rm test/{}", "trap 'rm -rf \"$TMP\"' EXIT", "trap - EXIT", "bash <<X\necho jest\nX", "bash build.sh <<X\njest\nX"])(
     "%s",
     (run) => {
       expect(calls(run)).toEqual([]);

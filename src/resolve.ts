@@ -48,7 +48,7 @@ const HARMLESS = words(`
   ln local ls lsof md5sum mkdir mv mvn nc netstat node-gyp nproc openssl oxlint oxfmt biome patch pgrep pip pip3 pipx pkill
   prettier printenv printf prisma ps pwd pytest read readlink realpath return rm rmdir rsync ruby ruff rustc rustup sed seq
   set sha256sum shasum shellcheck shift shopt sleep sort source ssh stat strip sudo-apt sum sysctl systemctl tail tar tee
-  terraform test touch tr trap tree true tsc tsup typeset ulimit umask uname uniq unset unzip uv uvx vercel wait wc wget
+  terraform test touch tr tree true tsc tsup typeset ulimit umask uname uniq unset unzip uv uvx vercel wait wc wget
   where which whoami wrangler xz yamllint yes yq zip changeset semantic-release size-limit knip publint attw madge dpdm
   license-checker cspell markdownlint stylelint commitlint lint-staged husky typedoc ctest flow depcruise swift xcodebuild xcrun codesign setup launchctl defaults osascript vite rollup esbuild webpack swc rimraf
   orphan-tests mkdirp copyfiles cpx shx del-cli wait-on actionlint zizmor rg popd typos lychee pkg-pr-new nuxi sort-package-json ncu`);
@@ -75,6 +75,8 @@ const RUNS_JS = /^(node|tsx|ts-node|esno|jiti|electron)$/;
 /** PowerShell's own commands, such as `Test-Path`. */
 const CMDLET = /^[A-Z][A-Za-z]*-[A-Z]\w+$/;
 const CMDLET_STARTS_PROGRAMS = /^(Start-Process|Start-Job|Invoke-Expression|Invoke-Command)$/;
+/** Options of `xargs` whose value is the next word. */
+const XARGS_VALUE = /^(-[0oprtx]*[adEILnPsJRS]|--(arg-file|delimiter|max-args|max-procs|max-chars|process-slot-var))$/;
 const TEST_ARGUMENT = /^(run-?)?(unit-?|e2e-?|integration-?)?tests?([:_-].*)?$/i;
 
 export class Resolver {
@@ -224,6 +226,16 @@ export class Resolver {
         const split = args.indexOf("--");
         return split >= 0 ? next(args.slice(split + 1)) : unclear("could not tell where the wrapped command starts");
       }
+      case "xargs": {
+        const rest = [...args];
+        while (rest[0]?.startsWith("-")) if (XARGS_VALUE.test(rest.shift()!)) rest.shift();
+        const starts = this.mayStartTests([{ type: "command", words: rest.map(textWord) }], state, stack);
+        return starts ? unclear("the files that xargs passes on are only known when CI runs") : void out.unrelated.add(full);
+      }
+      case "trap": {
+        const starts = this.mayStartTests(parseShell(args.find((word) => !word.startsWith("-")) ?? ""), state, stack);
+        return starts ? unclear("trap may run tests at a later moment") : void out.unrelated.add(full);
+      }
       case "bash":
       case "sh":
       case "zsh":
@@ -320,6 +332,13 @@ export class Resolver {
     const problem = this.suspicion(name, args);
     if (problem) unclear(problem);
     else out.unrelated.add(full);
+  }
+
+  /** For commands that start another one in a way that cannot be followed exactly. */
+  private mayStartTests(items: ShellItem[], state: State, stack: string[]): boolean {
+    const inner: Resolved = { calls: [], unclear: [], unrelated: new Set(), scripts: new Set() };
+    this.items(items, state, stack, inner);
+    return inner.calls.length > 0 || inner.unclear.length > 0;
   }
 
   /** The shell replaces an unquoted pattern with matching files, or keeps it if there are none. */
