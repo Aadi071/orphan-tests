@@ -93,8 +93,8 @@ Nx, Cypress, `make` and scripts the tool cannot follow lead to `unconfirmed`, ne
 ## Limits
 
 - Vitest, Jest and Playwright are asked for their own file lists. Playwright starts no browser, web server or global setup for this. Node cannot list its tests without running them, so for `node --test` its documented patterns are matched against the files in Git.
-- Local `.sh` files are read without executing them. Plain commands such as `cd web && npm test` are followed. Functions, `case`, positional arguments such as `$1` and recursive calls stay unconfirmed.
-- Other local scripts are read together with the files they use. If they could start a test runner, they are reported as unclear.
+- Local `.sh` files are read without executing them. Plain commands such as `cd web && npm test` are followed. A script with functions, `if`, `case`, variables such as `$1` or `globstar` is not followed.
+- Scripts that are not followed are read together with the files they use. If they could start a test runner, they are reported as unclear.
 - Conditions such as `if: github.ref == ...`, and branch or path filters, are assumed to pass. `--verbose` lists the `if` conditions.
 - Turbo's `--affected` and Git filters such as `[main]` are read as every package, because each one changes at some point.
 - Turbo hides environment variables that `turbo.json` does not list. This is not checked, so a test config that needs one may be read differently.

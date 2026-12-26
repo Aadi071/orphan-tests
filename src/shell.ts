@@ -340,7 +340,7 @@ function matchParen(text: string, open: number, opening = "(", closing = ")"): n
   return -1;
 }
 
-function literal(word: Word): string | undefined {
+export function literal(word: Word): string | undefined {
   return word.every((part) => "text" in part) ? withoutGlobMarks(word.map((p) => (p as { text: string }).text).join("")) : undefined;
 }
 
