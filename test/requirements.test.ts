@@ -75,6 +75,33 @@ describe("F4 lists come from the runner", () => {
     expect(ours).toHaveLength(2);
   });
 
+  it("uses the same project selection for vp test and Vitest", async () => {
+    const files = {
+      "node_modules/vite-plus/package.json": { name: "vite-plus" },
+      "vite.config.js": `export default { test: { projects: [
+        { test: { name: "node", include: ["node/*.test.ts"] } },
+        { test: { name: "web", include: ["web/*.test.ts"] } },
+      ] } };`,
+      "node/a.test.ts": vitestFile,
+      "web/b.test.ts": vitestFile,
+    };
+    const direct = await check({ ...files, [CI]: workflow("vitest --run --project node") });
+    const wrapped = await check({ ...files, [CI]: workflow("vp test --run --project node") });
+    expect(direct.status).toEqual({ "node/a.test.ts": "runs", "web/b.test.ts": "never-runs" });
+    expect(wrapped.status).toEqual(direct.status);
+  });
+
+  it("does not reuse a direct Vitest listing when Vite+ bundles an unsupported version", async () => {
+    const { status } = await check({
+      [CI]: workflow(["vitest run unit", "vp test run unit"]),
+      "node_modules/vite-plus/package.json": { name: "vite-plus" },
+      "node_modules/vite-plus/node_modules/vitest/package.json": { version: "2.0.0", bin: "vitest.mjs" },
+      "unit/a.test.ts": vitestFile,
+      "other/b.test.ts": vitestFile,
+    });
+    expect(status).toEqual({ "unit/a.test.ts": "runs", "other/b.test.ts": "unconfirmed" });
+  });
+
   it("matches Vitest", async () => {
     const { dir, status } = await check({
       [CI]: workflow("npx vitest run"),

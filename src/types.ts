@@ -1,6 +1,8 @@
 /** A command recognised as a call to a supported test runner. */
 export interface RunnerCall {
   runner: string;
+  /** A wrapper package that supplies its own copy of the runner. */
+  resolveFrom?: string;
   /** Absolute folder the command runs in. */
   cwd: string;
   /** Arguments that decide which files are included. */
