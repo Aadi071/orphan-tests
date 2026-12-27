@@ -5,7 +5,7 @@ import type { Package, Packages } from "./packages.js";
 import { toPosix } from "./paths.js";
 import { parsePowerShell } from "./powershell.js";
 import { mentionsRunner, Scripts, TEST_FILE } from "./scripts.js";
-import { evaluate, isShellGlob, isUnresolved, markExpressions, parseShell, showWord, textWord, withoutGlobMarks, type ShellItem } from "./shell.js";
+import { evaluate, isShellGlob, isUnresolved, markExpressions, parseShell, showWord, textWord, withoutGlobMarks, type ShellItem, type Word } from "./shell.js";
 import { Turbo } from "./turbo.js";
 import type { RunnerCall, RunnerPlugin } from "./types.js";
 
@@ -78,6 +78,9 @@ const CMDLET = /^[A-Z][A-Za-z]*-[A-Z]\w+$/;
 const CMDLET_STARTS_PROGRAMS = /^(Start-Process|Start-Job|Invoke-Expression|Invoke-Command)$/;
 /** Options of `xargs` whose value is the next word. */
 const XARGS_VALUE = /^(-[0oprtx]*[adEILnPsJRS]|--(arg-file|delimiter|max-args|max-procs|max-chars|process-slot-var))$/;
+/** Programs that often come after a wrapper, as in `retry 3 npx jest`. */
+const WRAPPED = /^(npx|npm|pnpm|pnpx|yarn|bun|bunx|node)$/;
+const WRAPPED_RUNNER = /^(vitest|jest|playwright)$/;
 const TEST_ARGUMENT = /^(run-?)?(unit-?|e2e-?|integration-?)?tests?([:_-].*)?$/i;
 
 export class Resolver {
@@ -107,7 +110,7 @@ export class Resolver {
     }
     const text = program === "cmd" ? run.replace(/^\s*@?(rem\b|::).*$/gim, "") : run;
     const items = /^(pwsh|powershell)$/.test(program) ? parsePowerShell(run) : parseShell(text);
-    const globstar = /\bshopt\s+-s\s+(\w+\s+)*globstar\b/.test(run);
+    const globstar = program === "zsh" || /\bglobstar\b/.test(shell) || /\bshopt\s+-s\s+(\w+\s+)*globstar\b/.test(run);
     this.items(items, { cwd, env: marked, cwdUnknown, globstar }, [], out);
     return out;
   }
@@ -141,7 +144,7 @@ export class Resolver {
         const again = item.append || item.name in state.arrays!;
         state.arrays![item.name] = again ? undefined : item.words.flatMap((word) => evaluate(word, state.env, state.arrays));
       } else {
-        const line = item.words.flatMap((word) => evaluate(word, state.env, state.arrays));
+        const line = withoutCommand(item.words.flatMap((word) => evaluate(word, state.env, state.arrays)));
         const name = line[0];
         if (name === "cd" || name === "pushd" || name === "Set-Location" || name === "Push-Location") {
           if (name === "pushd" || name === "Push-Location") pushed.push(state);
@@ -199,10 +202,14 @@ export class Resolver {
         return rest.length ? next(rest) : void out.unrelated.add(full);
       }
       case "sudo":
+      case "nice": {
+        const rest = [...args];
+        while (rest[0]?.startsWith("-")) if ((name === "nice" ? /^(-n|--adjustment)$/ : /^(-[ug]|--user|--group)$/).test(rest.shift()!)) rest.shift();
+        return rest.length ? next(rest) : void out.unrelated.add(full);
+      }
       case "exec":
       case "nohup":
       case "xvfb-run":
-      case "nice":
       case "time":
       case "c8":
       case "nyc":
@@ -232,9 +239,25 @@ export class Resolver {
       case "xargs": {
         const rest = [...args];
         while (rest[0]?.startsWith("-")) if (XARGS_VALUE.test(rest.shift()!)) rest.shift();
-        const starts = this.mayStartTests([{ type: "command", words: rest.map(textWord) }], state, stack);
-        return starts ? unclear("the files that xargs passes on are only known when CI runs") : void out.unrelated.add(full);
+        const starts = rest.length > 0 && this.mayStartTests([{ type: "command", words: [...rest.map(withFileNames), [{ unknown: "files" }]] }], state, stack);
+        return starts ? unclear("what xargs passes on is only known when CI runs") : void out.unrelated.add(full);
       }
+      case "find": {
+        const starts = args.some((word, i) => {
+          if (!/^-(exec|ok)(dir)?$/.test(word)) return false;
+          const rest = args.slice(i + 1);
+          const end = rest.findIndex((part) => part === ";" || part === "+");
+          return this.mayStartTests([{ type: "command", words: (end < 0 ? rest : rest.slice(0, end)).map(withFileNames) }], state, stack);
+        });
+        return starts ? unclear("the files that find passes on are only known when CI runs") : void out.unrelated.add(full);
+      }
+      case ".":
+      case "source":
+        return args[0] && this.sourceMayRunTests(args[0], state) ? unclear(`script ${showWord(args[0])} may run tests`) : void out.unrelated.add(full);
+      case "eval":
+        return this.items(parseShell(args.join(" ")), state, stack, out);
+      case "ssh":
+        return mentionsRunner(args.join(" ")) ? unclear("ssh may run tests on another computer") : void out.unrelated.add(full);
       case "trap": {
         const starts = this.mayStartTests(parseShell(args.find((word) => !word.startsWith("-")) ?? ""), state, stack);
         return starts ? unclear("trap may run tests at a later moment") : void out.unrelated.add(full);
@@ -245,11 +268,16 @@ export class Resolver {
         // Only options before the file belong to the interpreter. Later flags are script arguments.
         let i = 0;
         let plain = true;
+        // In zsh, `**` always covers any depth.
+        let globstar = state.globstar || name === "zsh";
         while (/^[-+]/.test(args[i] ?? "")) {
           const flag = args[i++]!;
           if (flag === "--") break;
           const value = args[i];
-          if (/^-\w*c\w*$/.test(flag) && value !== undefined) return this.items(parseShell(value), state, stack, out);
+          if (/^-\w*c\w*$/.test(flag) && value !== undefined) return this.items(parseShell(value), { ...state, globstar }, stack, out);
+          // `bash -n` only checks the syntax.
+          if (/^-[a-z]*n[a-z]*$/.test(flag)) return void out.unrelated.add(full);
+          if (flag === "-O" && value === "globstar") globstar = true;
           if (/^[-+]\w*o$/i.test(flag)) i++;
           // Other options may change how the script runs.
           plain &&= /^-[eux]+$/.test(flag) || (/^-[eux]*o$/.test(flag) && value === "pipefail");
@@ -353,12 +381,24 @@ export class Resolver {
         const split = args.indexOf("--");
         const inner = split < 0 ? [] : args.slice(split + 1);
         if (inner[0] && !inner[0].startsWith("-")) return next(inner);
-        return script.problem ? unclear(script.problem) : void out.unrelated.add(full);
+        const problem = script.problem ?? (this.wrapsTests(args, state, stack) ? "the script may run the test command in its arguments" : undefined);
+        return problem ? unclear(problem) : void out.unrelated.add(full);
       }
     }
-    const problem = this.suspicion(name, args);
+    const isKnown = CMDLET.test(name) || name.startsWith("%") || [HARMLESS, CONTAINERS, TASK_RUNNERS, OTHER_RUNNERS].some((names) => names.has(name));
+    const problem = this.suspicion(name, args) ?? (!isKnown && this.wrapsTests(args, state, stack) ? `${name} is not a known command` : undefined);
     if (problem) unclear(problem);
     else out.unrelated.add(full);
+  }
+
+  /** True for arguments that hold a test command, as in `retry 3 npx jest` and `su node -c 'npx jest'`. */
+  private wrapsTests(args: string[], state: State, stack: string[]): boolean {
+    // `--lang jest` only names a runner.
+    const at = args.findIndex((word, i) => WRAPPED.test(word) || (WRAPPED_RUNNER.test(word) && !/^--?\w/.test(args[i - 1] ?? "")));
+    if (at >= 0 && this.mayStartTests([{ type: "command", words: args.slice(at).map(textWord) }], state, stack)) return true;
+    const flag = args.findIndex((word) => /^(-\w*c|--command)$/.test(word));
+    const text = flag < 0 ? undefined : args[flag + 1];
+    return text !== undefined && /\s/.test(text) && this.mayStartTests(parseShell(text), state, stack);
   }
 
   /** For commands that start another one in a way that cannot be followed exactly. */
@@ -375,6 +415,20 @@ export class Resolver {
     // Without globstar, `**` means the same as `*`.
     const found = this.tracked.match(state.globstar ? plain : plain.replace(/\*\*+/g, "*"), state.cwd);
     return found.length ? found.map((file) => relativeTo(state.cwd, path.join(this.root, file))) : [plain];
+  }
+
+  /** The files in the repo that a script name can mean when its folder is only known when CI runs. */
+  private possibleFiles(word: string, state: State): string[] {
+    if (!isUnresolved(word) && !state.cwdUnknown) return [path.resolve(state.cwd, word)];
+    const end = isUnresolved(word) ? /[\\/]([\w.-]+)$/.exec(word)?.[1] : toPosix(word).replace(/^(\.\.?\/)+/, "");
+    if (!end) return [];
+    return this.tracked.named(path.posix.basename(end)).filter((file) => `/${file}`.endsWith(`/${end}`)).map((file) => path.join(this.root, file));
+  }
+
+  /** A file read with `source` usually only sets variables, so an unknown one counts only if it is named after tests. */
+  private sourceMayRunTests(word: string, state: State): boolean {
+    const answers = this.possibleFiles(word, state).map((file) => this.localScripts.mayRunTests(file, state.cwd)).filter((answer) => answer !== undefined);
+    return answers.length ? answers.includes(true) : /test[^\\/]*\.(ba|z)?sh$/i.test(word);
   }
 
   /** Looks at `node script.mjs` and `./script.sh`. Undefined if no script file is named. */
@@ -398,6 +452,9 @@ export class Resolver {
     }
     if (RUNS_JS.test(name) && TEST_FILE.test(file) && this.tracked.has(file)) {
       return state.cwdUnknown ? { problem: "the folder is only known when CI runs" } : { runs: toPosix(file) };
+    }
+    if (state.cwdUnknown && !isUnresolved(word) && this.possibleFiles(word, state).some((other) => this.localScripts.mayRunTests(other, state.cwd))) {
+      return { problem: "the folder is only known when CI runs" };
     }
     const answer = this.localScripts.mayRunTests(file, state.cwd);
     if (answer === undefined) {
@@ -642,6 +699,17 @@ function assignments(line: string[]): { env: Env; rest: string[] } {
   }
   return { env, rest: line.slice(i) };
 }
+
+/** `command npx jest` and `builtin cd x` do the same as without the first word. `command -v` only looks a program up. */
+function withoutCommand(line: string[]): string[] {
+  const { rest } = assignments(line);
+  if (!/^(command|builtin)$/.test(rest[0] ?? "")) return line;
+  const start = /^(-p|--)$/.test(rest[1] ?? "") ? 2 : 1;
+  return rest[start] && !rest[start].startsWith("-") ? [...line.slice(0, line.length - rest.length), ...rest.slice(start)] : line;
+}
+
+/** `find` and `xargs` put file names in the place of `{}`. */
+const withFileNames = (word: string): Word => word.split("{}").flatMap((text, i) => [...(i ? [{ unknown: "{}" }] : []), ...textWord(text)]);
 
 const dropFlags = (args: string[]): string[] => {
   const start = args.findIndex((word) => !word.startsWith("-"));

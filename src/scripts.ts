@@ -23,9 +23,6 @@ const PACKAGE_TEST = /\b(npm|pnpm|yarn|bun|npx|bunx|turbo|nx|vp|deno|make)\b[^;]
 
 export const mentionsRunner = (text: string): boolean => RUNNER.test(text) || PACKAGE_TEST.test(text);
 
-/** Commands that are harmless themselves, but can start another one, as in `find . -exec npx jest {} +`. */
-const STARTS_ANOTHER = /^(command|builtin|find|ssh)\s/;
-
 /** Decides whether a local script could start JavaScript tests, by reading it and the files it uses. */
 export class Scripts {
   private known = new Map<string, boolean>();
@@ -53,10 +50,7 @@ export class Scripts {
     const items = parseShell(text);
     for (const item of items) {
       if (item.type !== "command") return;
-      const words = item.words.map(literal);
-      if (words.includes(undefined)) return;
-      const line = words.join(" ");
-      if (STARTS_ANOTHER.test(line) && mentionsRunner(line)) return;
+      if (item.words.some((word) => literal(word) === undefined)) return;
     }
     return items;
   }
