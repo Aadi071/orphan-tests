@@ -211,8 +211,8 @@ const result = (file: string, status: Status, reason: Reason): FileResult => ({ 
 export const showSource = (source: Source): string =>
   source.file + (source.line ? `:${source.line}` : "") + (source.label ? `, ${source.label}` : "");
 
-const callKey = ({ runner, cwd, args, env }: RunnerCall): string =>
-  JSON.stringify([runner, cwd, args, Object.entries(env ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))]);
+const callKey = ({ runner, resolveFrom, cwd, args, env }: RunnerCall): string =>
+  JSON.stringify([runner, resolveFrom, cwd, args, Object.entries(env ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))]);
 
 function dedupe(commands: CiCommand[]): CiCommand[] {
   return [...new Map(commands.map((command) => [JSON.stringify(command), command])).values()];

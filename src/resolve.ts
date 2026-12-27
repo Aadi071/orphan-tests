@@ -336,6 +336,7 @@ export class Resolver {
         if (DENO_SAFE.has(args[0] ?? "") || (args[0] === "run" && !/test/i.test(full))) return void out.unrelated.add(full);
         return unclear("deno is not supported");
       case "vp":
+        if (args[0] === "test") break;
         if (VITE_PLUS_SAFE.has(args[0] ?? "")) return void out.unrelated.add(full);
         return unclear("vp is not supported");
       case "turbo": {

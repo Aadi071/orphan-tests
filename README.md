@@ -81,7 +81,7 @@ Optional file `orphan-tests.config.json` in the repo root:
 
 ## What it understands
 
-- **Runners:** Vitest 2.1 or newer, Jest, Playwright 1.30 or newer, and Node's own `node --test`.
+- **Runners:** Vitest 2.1 or newer (including [Vite+ `vp test`](https://viteplus.dev/guide/test)), Jest, Playwright 1.30 or newer, and Node's own `node --test`.
 - **Shells:** bash and PowerShell steps, including arrays, functions and nested commands.
 - **File patterns:** in bash, an unquoted `tests/**/*.test.js` reaches only one folder deep. Files missed this way are reported.
 - **CI:** GitHub Actions, including matrix values, local reusable workflows and local composite actions.
