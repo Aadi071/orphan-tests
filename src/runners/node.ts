@@ -9,6 +9,16 @@ const VALUE_FLAGS =
 
 const flagKind = (flag: string): FlagKind => (VALUE_FLAGS.test(flag) ? "value" : "alone");
 
+export function nodeRunIndex(args: string[]): number {
+  for (let i = 0; i < args.length; i++) {
+    const word = args[i]!;
+    if (word === "--run" || word.startsWith("--run=")) return i;
+    if (!word.startsWith("-") || word === "-" || word === "--") break;
+    if (VALUE_FLAGS.test(word)) i++;
+  }
+  return -1;
+}
+
 /** What `node --test` runs when no files are named. */
 const DEFAULT_PATTERNS = ["**/*{.,-,_}test.{js,cjs,mjs,ts,cts,mts}", "**/test-*.{js,cjs,mjs,ts,cts,mts}", "**/test.{js,cjs,mjs,ts,cts,mts}", "**/test/**/*.{js,cjs,mjs,ts,cts,mts}"];
 
