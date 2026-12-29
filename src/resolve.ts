@@ -294,6 +294,23 @@ export class Resolver {
         break;
       }
       case "node": {
+        // `node --run <script>` runs a package.json script, without pre/post scripts.
+        const runAt = args.findIndex((word) => word === "--run" || word.startsWith("--run="));
+        const firstPositional = args.findIndex((word) => !word.startsWith("-"));
+        if (runAt >= 0 && (firstPositional < 0 || runAt < firstPositional)) {
+          const flag = args[runAt]!;
+          const scriptName = flag === "--run" ? args[runAt + 1] : flag.slice("--run=".length);
+          if (!scriptName || scriptName.startsWith("-") || isUnresolved(scriptName)) {
+            return unclear("the script name for node --run is only known when CI runs");
+          }
+          if (state.cwdUnknown) return unclear("the folder is only known when CI runs");
+          const pkg = this.packages.nearest(state.cwd);
+          if (!pkg) return unclear("no package.json was found");
+          if (pkg.scripts[scriptName] === undefined) return unclear(`there is no script called ${scriptName}`);
+          const rest = args.slice(runAt + (flag === "--run" ? 2 : 1));
+          const extra = rest[0] === "--" ? rest.slice(1) : [];
+          return this.script(pkg, scriptName, extra, state, stack, out, { prePost: false });
+        }
         // `node --some-flag node_modules/jest/bin/jest.js` starts Jest itself.
         const at = args.findIndex((word) => !word.startsWith("-"));
         const tool = /node_modules\/(?:\.bin\/|.*\/)([\w-]+)(?:\.[cm]?js)?$/.exec((args[at] ?? "").replaceAll("\\", "/"));
@@ -655,7 +672,7 @@ export class Resolver {
     return [...wanted];
   }
 
-  private script(pkg: Package, name: string, extra: string[], state: State, stack: string[], out: Resolved): void {
+  private script(pkg: Package, name: string, extra: string[], state: State, stack: string[], out: Resolved, { prePost = true }: { prePost?: boolean } = {}): void {
     const id = scriptId(pkg, name);
     if (stack.includes(id)) {
       if (stack.some((entry) => entry.startsWith("shell:"))) {
@@ -663,7 +680,7 @@ export class Resolver {
       }
       return;
     }
-    for (const part of [`pre${name}`, name, `post${name}`]) {
+    for (const part of prePost ? [`pre${name}`, name, `post${name}`] : [name]) {
       const text = pkg.scripts[part];
       if (text === undefined) continue;
       out.scripts.add(scriptId(pkg, part));
