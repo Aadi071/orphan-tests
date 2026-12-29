@@ -4,6 +4,7 @@ import type { TrackedFiles } from "./files.js";
 import type { Package, Packages } from "./packages.js";
 import { toPosix } from "./paths.js";
 import { parsePowerShell } from "./powershell.js";
+import { nodeRunIndex } from "./runners/node.js";
 import { mentionsRunner, Scripts, TEST_FILE } from "./scripts.js";
 import { evaluate, isShellGlob, isUnresolved, markExpressions, parseShell, showWord, textWord, withoutGlobMarks, type ShellItem, type Word } from "./shell.js";
 import { Turbo, ambiguousWorkspaceLinks, workspaceLinks } from "./turbo.js";
@@ -295,9 +296,9 @@ export class Resolver {
       }
       case "node": {
         // `node --run <script>` runs a package.json script, without pre/post scripts.
-        const runAt = args.findIndex((word) => word === "--run" || word.startsWith("--run="));
-        const firstPositional = args.findIndex((word) => !word.startsWith("-"));
-        if (runAt >= 0 && (firstPositional < 0 || runAt < firstPositional)) {
+        const runAt = nodeRunIndex(args);
+        if (typeof runAt === "string") return unclear(`unknown Node option before --run: ${runAt}`);
+        if (runAt >= 0) {
           const flag = args[runAt]!;
           const scriptName = flag === "--run" ? args[runAt + 1] : flag.slice("--run=".length);
           if (!scriptName || scriptName.startsWith("-") || isUnresolved(scriptName)) {
