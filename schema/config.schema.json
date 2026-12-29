@@ -15,7 +15,10 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["path", "reason"],
+        "required": [
+          "path",
+          "reason"
+        ],
         "properties": {
           "path": {
             "type": "string",
@@ -59,8 +62,16 @@
           }
         },
         "anyOf": [
-          { "required": ["run"] },
-          { "required": ["replaces"] }
+          {
+            "required": [
+              "run"
+            ]
+          },
+          {
+            "required": [
+              "replaces"
+            ]
+          }
         ]
       }
     },
@@ -75,7 +86,7 @@
     },
     "plugins": {
       "type": "array",
-      "description": "Repository-relative paths to local runner or CI plugin modules to load.",
+      "description": "Runner or CI plugins to load: paths starting with \".\" (relative to the repository root), or npm package names.",
       "items": {
         "type": "string",
         "minLength": 1,
