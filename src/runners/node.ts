@@ -9,12 +9,21 @@ const VALUE_FLAGS =
 
 const flagKind = (flag: string): FlagKind => (VALUE_FLAGS.test(flag) ? "value" : "alone");
 
-export function nodeRunIndex(args: string[]): number {
+/** Return the --run index, or the unknown option that makes it ambiguous. */
+export function nodeRunIndex(args: string[]): number | string {
+  let unknown: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const word = args[i]!;
-    if (word === "--run" || word.startsWith("--run=")) return i;
+    if (word === "--run" || word.startsWith("--run=")) return unknown ?? i;
     if (!word.startsWith("-") || word === "-" || word === "--") break;
-    if (VALUE_FLAGS.test(word)) i++;
+    const flag = word.split("=", 1)[0]!;
+    if (VALUE_FLAGS.test(flag)) {
+      if (!word.includes("=")) i++;
+    } else {
+      unknown ??= flag;
+      // The next word could be this option's value rather than a script path.
+      if (!word.includes("=") && !args[i + 1]?.startsWith("-")) i++;
+    }
   }
   return -1;
 }

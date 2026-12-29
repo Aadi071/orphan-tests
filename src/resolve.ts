@@ -297,6 +297,7 @@ export class Resolver {
       case "node": {
         // `node --run <script>` runs a package.json script, without pre/post scripts.
         const runAt = nodeRunIndex(args);
+        if (typeof runAt === "string") return unclear(`unknown Node option before --run: ${runAt}`);
         if (runAt >= 0) {
           const flag = args[runAt]!;
           const scriptName = flag === "--run" ? args[runAt + 1] : flag.slice("--run=".length);
