@@ -21,8 +21,11 @@ export function nodeRunIndex(args: string[]): number | string {
       if (!word.includes("=")) i++;
     } else {
       unknown ??= flag;
-      // The next word could be this option's value rather than a script path.
-      if (!word.includes("=") && !args[i + 1]?.startsWith("-")) i++;
+      const next = args[i + 1];
+      if (!word.includes("=") && next && !next.startsWith("-")) {
+        if (/\.(?:[cm]?js|ts)$/.test(next) || /(?:^|[\\/])node_modules[\\/]/.test(next)) break;
+        i++;
+      }
     }
   }
   return -1;
