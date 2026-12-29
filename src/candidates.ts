@@ -22,7 +22,7 @@ export const trackedFiles = (root: string): string[] => [
 
 const SCRIPT = /\.[cm]?[jt]sx?$/;
 const DECLARATION = /\.d\.([\w-]+\.)?[cm]?ts$/;
-const TEST_NAME = /\.(test|spec)\.([\w-]+\.)*[cm]?[jt]sx?$/;
+const TEST_NAME = /(?:\.(test|spec)\.([\w-]+\.)*[cm]?[jt]sx?|[-_]test\.[cm]?[jt]s)$/;
 const TEST_FOLDER = /(^|\/)__tests__\//;
 const FIXTURE_FOLDER = /(^|\/)(fixtures?|__fixtures__|__snapshots__|node_modules)\//;
 const BUILD_FOLDERS = new Set(["dist", "build", "out", "coverage", ".next", ".output"]);

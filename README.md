@@ -81,6 +81,7 @@ Optional file `orphan-tests.config.json` in the repo root:
 
 ## What it understands
 
+- **Test candidates:** files with names such as `cart.test.js`, `cart.spec.ts`, `cart_test.js` and `cart-test.ts`, or files in `__tests__/`, that contain test calls.
 - **Runners:** Vitest 2.1 or newer (including [Vite+ `vp test`](https://viteplus.dev/guide/test)), Jest, Playwright 1.30 or newer, and Node's own `node --test`.
 - **Shells:** bash and PowerShell steps, including arrays, functions and nested commands.
 - **File patterns:** in bash, an unquoted `tests/**/*.test.js` reaches only one folder deep. Files missed this way are reported.
