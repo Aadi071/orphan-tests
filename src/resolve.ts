@@ -214,8 +214,10 @@ export class Resolver {
       case "nohup":
       case "xvfb-run":
       case "time":
+        return next(dropFlags(args));
       case "c8":
       case "nyc":
+        return next(dropCoverageFlags(args));
       case "dotenvx":
       case "stdbuf":
       case "setsid":
@@ -796,6 +798,16 @@ const withFileNames = (word: string): Word => word.split("{}").flatMap((text, i)
 const dropFlags = (args: string[]): string[] => {
   const start = args.findIndex((word) => !word.startsWith("-"));
   return start < 0 ? [] : args.slice(start);
+};
+
+/** c8 and nyc accept values after reporter flags; those values are not commands. */
+const dropCoverageFlags = (args: string[]): string[] => {
+  const rest = [...args];
+  while (rest[0]?.startsWith("-")) {
+    const flag = rest.shift()!;
+    if (/^(?:-r|--reporter)$/.test(flag)) rest.shift();
+  }
+  return rest;
 };
 
 /** `./node_modules/.bin/jest.cmd` and `vitest@3` become `jest` and `vitest`. */
