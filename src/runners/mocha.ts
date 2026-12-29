@@ -15,11 +15,21 @@ function dropped(flag: string): FlagKind | undefined {
 
 const COLLECT_SCRIPT = `
 const path = require("node:path");
-const { loadOptions } = require(path.join(process.argv[1], "lib/cli/options"));
-const collectFiles = require(path.join(process.argv[1], "lib/cli/collect-files"));
+const { existsSync } = require("node:fs");
+function loadCli(name) {
+  const file = path.join(process.argv[1], "lib/cli", name);
+  return require(existsSync(file + ".cjs") ? file + ".cjs" : file);
+}
+const { loadOptions } = loadCli("options");
+const collectFiles = loadCli("collect-files");
 const argv = JSON.parse(process.argv[2]);
 const opts = loadOptions(argv);
-const result = collectFiles(opts);
+const result = collectFiles({
+  ...opts,
+  spec: opts._.length ? opts._ : ["test"],
+  ignore: opts.ignore || [],
+  file: opts.file || [],
+});
 const files = Array.isArray(result) ? result : result.files;
 process.stdout.write(JSON.stringify(files.map((f) => path.resolve(f))));
 `;
