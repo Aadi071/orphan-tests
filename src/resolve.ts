@@ -78,6 +78,8 @@ const CMDLET = /^[A-Z][A-Za-z]*-[A-Z]\w+$/;
 const CMDLET_STARTS_PROGRAMS = /^(Start-Process|Start-Job|Invoke-Expression|Invoke-Command)$/;
 /** Options of `xargs` whose value is the next word. */
 const XARGS_VALUE = /^(-[0oprtx]*[adEILnPsJRS]|--(arg-file|delimiter|max-args|max-procs|max-chars|process-slot-var))$/;
+const CONCURRENTLY_VALUE = words("-n --names -c --prefix-colors -p --prefix -l --prefix-length -t --timestamp-format -m --max-processes -s --success --hide --show -ks --kill-signal --kill-timeout --restart-tries --restart-delay");
+const CONCURRENTLY_SWITCH = words("-k --kill-others --kill-others-on-fail -r --raw -g --group --no-color --timings --pad-prefix");
 /** Programs that often come after a wrapper, as in `retry 3 npx jest`. */
 const WRAPPED = /^(npx|npm|pnpm|pnpx|yarn|bun|bunx|node)$/;
 const WRAPPED_RUNNER = /^(vitest|jest|playwright)$/;
@@ -305,12 +307,34 @@ export class Resolver {
       case "run-s":
       case "run-p":
         return this.runAll(args, state, stack, out, unclear);
-      case "concurrently":
-        for (const inner of args.filter((word) => !word.startsWith("-") && /\s|:/.test(word))) {
+      case "concurrently": {
+        const commands: string[] = [];
+        let options = true;
+        for (let i = 0; i < args.length; i++) {
+          const word = args[i]!;
+          if (options && word === "--") {
+            options = false;
+          } else if (options && word.startsWith("-")) {
+            const [flag] = word.split("=", 1);
+            if (CONCURRENTLY_VALUE.has(flag!)) {
+              if (word.includes("=")) continue;
+              if (args[i + 1] === undefined || args[i + 1]!.startsWith("-")) {
+                return unclear(`concurrently option ${flag} has no value`);
+              }
+              i++;
+            } else if (!CONCURRENTLY_SWITCH.has(word)) {
+              return unclear(`concurrently option ${word} is not supported`);
+            }
+          } else {
+            commands.push(word);
+          }
+        }
+        for (const inner of commands) {
           const short = /^(npm|pnpm|yarn|bun):(\S+)$/.exec(inner);
           this.items(parseShell(short ? `${short[1]} run ${short[2]}` : inner), state, stack, out);
         }
         return;
+      }
       case "npx":
       case "bunx":
       case "pnpx":

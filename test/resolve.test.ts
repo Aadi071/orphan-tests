@@ -125,6 +125,10 @@ describe("commands that reach a runner", () => {
     ["yarn workspace @x/one test", ["packages/one: jest one"]],
     ["yarn workspaces foreach -A run test", ["packages/one: jest one", "packages/two: jest two"]],
     ["concurrently -k 'jest a' npm:test:b", [".: jest a", ".: jest b"]],
+    ["concurrently jest", [".: jest"]],
+    ["concurrently -n a,b 'jest a' 'jest b'", [".: jest a", ".: jest b"]],
+    ["concurrently --names=jest vitest", [".: vitest"]],
+    ["concurrently -n jest -- vitest", [".: vitest"]],
     ["echo jest && npm ci && npm run build", []],
     ["jest --version", []],
     ['pnpm run "/^test:.*/"', [".: jest a", ".: jest b"]],
@@ -135,6 +139,11 @@ describe("commands that reach a runner", () => {
   ])("%s", (run, expected) => {
     expect(calls(run)).toEqual(expected);
     expect(unclear(run)).toEqual([]);
+  });
+
+  it("keeps unsupported concurrently options unconfirmed", () => {
+    expect(calls("concurrently --unknown jest")).toEqual([]);
+    expect(unclear("concurrently --unknown jest")).toHaveLength(1);
   });
 
   it.each<[string, string[]]>([
