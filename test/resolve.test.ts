@@ -69,6 +69,39 @@ function calls(run: string, env: Record<string, string> = {}, shell = "bash"): s
 }
 const unclear = (run: string, shell = "bash"): string[] => resolver.resolve(run, root, { shell }).unclear.map((item) => item.problem);
 
+describe("pnpm dependency filters", () => {
+  const graphRoot = repo({
+    "package.json": { workspaces: ["packages/*"] },
+    "packages/web/package.json": { name: "web", scripts: { test: "jest web" }, dependencies: { ui: "workspace:*" } },
+    "packages/ui/package.json": { name: "ui", scripts: { test: "jest ui" }, dependencies: { core: "workspace:*" } },
+    "packages/core/package.json": { name: "core", scripts: { test: "jest core" } },
+    "packages/docs/package.json": { name: "docs", scripts: { test: "jest docs" } },
+  });
+  const graphTracked = trackedFiles(graphRoot);
+  const graphResolver = new Resolver(graphRoot, new Packages(graphRoot, graphTracked), [vitest, jest, playwright, nodeTest(graphRoot, new TrackedFiles(graphRoot, graphTracked))], new TrackedFiles(graphRoot, graphTracked));
+  const selected = (filter: string): string[] => graphResolver.resolve(`pnpm --filter ${filter} test`, graphRoot).calls.map(({ call }) => call.args[0]!).sort();
+  const uncertain = (filter: string): string[] => graphResolver.resolve(`pnpm --filter '${filter}' test`, graphRoot).unclear.map(({ problem }) => problem);
+
+  it.each([
+    ["web...", ["core", "ui", "web"]],
+    ["...ui", ["ui", "web"]],
+    ["web^...", ["core", "ui"]],
+    ["...^ui", ["web"]],
+  ])("selects the right workspace closure for %s", (filter, expected) => {
+    expect(selected(filter)).toEqual(expected);
+    expect(uncertain(filter)).toEqual([]);
+  });
+
+  it("combines dependency selectors with ordinary positive and negative filters", () => {
+    expect(graphResolver.resolve("pnpm --filter web... --filter docs test", graphRoot).calls.map(({ call }) => call.args[0]!).sort()).toEqual(["core", "docs", "ui", "web"]);
+    expect(graphResolver.resolve("pnpm --filter web... --filter !ui test", graphRoot).calls.map(({ call }) => call.args[0]!).sort()).toEqual(["core", "web"]);
+  });
+
+  it("keeps changed-file selectors unconfirmed", () => {
+    expect(uncertain("...[main]")).toEqual([expect.stringContaining("filter ...[main] is not supported")]);
+  });
+});
+
 describe("commands that reach a runner", () => {
   it.each<[string, string[]]>([
     ["npx --yes vitest@3 run a", [".: vitest a"]],

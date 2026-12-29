@@ -90,7 +90,7 @@ export class Turbo {
       const needed = (task.dependsOn ?? []).filter((id) => !command.only || (file.isOld && named.has(splitId(id).name.replace("^", ""))));
       for (const other of [...needed, ...(task.with ?? [])]) {
         if (other.startsWith("$")) continue; // Turbo 1 listed environment variables here.
-        if (other.startsWith("^")) links(pkg, members).forEach((dependency) => visit(dependency, other.slice(1)));
+        if (other.startsWith("^")) workspaceLinks(pkg, members).forEach((dependency) => visit(dependency, other.slice(1)));
         else visitId(other, pkg);
       }
     };
@@ -224,7 +224,7 @@ function pick(filter: string, cwd: string, { root, members, file }: Workspace, h
   }
   if (!found.length && !(not && filter.includes("*"))) throw new Unknown(`filter ${filter} matches no package`);
 
-  const next = (pkg: Package): Package[] => links(pkg, members);
+  const next = (pkg: Package): Package[] => workspaceLinks(pkg, members);
   // Every package counts as depending on what the root depends on, since Turbo 2.
   const shared = file.isOld ? new Set<Package>() : closure([root], next);
   const dependencies = (pkg: Package): Package[] => [...closure([pkg], next), ...shared].filter((other) => other !== pkg);
@@ -251,7 +251,7 @@ function closure(from: Package[], next: (pkg: Package) => Package[]): Set<Packag
 }
 
 /** The workspace packages that a package depends on. */
-function links(pkg: Package, members: Package[]): Package[] {
+export function workspaceLinks(pkg: Package, members: Package[]): Package[] {
   return members.filter((other) => {
     const range = pkg.dependencies[other.name];
     return range !== undefined && other !== pkg && isLocal(range, other.version);

@@ -6,7 +6,7 @@ import { toPosix } from "./paths.js";
 import { parsePowerShell } from "./powershell.js";
 import { mentionsRunner, Scripts, TEST_FILE } from "./scripts.js";
 import { evaluate, isShellGlob, isUnresolved, markExpressions, parseShell, showWord, textWord, withoutGlobMarks, type ShellItem, type Word } from "./shell.js";
-import { Turbo } from "./turbo.js";
+import { Turbo, workspaceLinks } from "./turbo.js";
 import type { RunnerCall, RunnerPlugin } from "./types.js";
 
 export interface Resolved {
@@ -630,13 +630,30 @@ export class Resolver {
     if (!filters.length) return everything;
 
     const matches = (filter: string): Package[] | undefined => {
-      if (/\.\.\.|\[/.test(filter)) return undefined;
-      const folder = /^\{(.+)\}$/.exec(filter)?.[1] ?? filter;
+      const [, before, target, after] = /^(\.\.\.\^?)?(.*?)(\^?\.\.\.)?$/.exec(filter) ?? [];
+      if (!target || /[\[\]]|^\w+:/.test(target)) return undefined;
+      const folder = /^\{(.+)\}$/.exec(target)?.[1] ?? target;
       const match = picomatch(folder.replace(/^\.\//, "").replace(/\/$/, ""));
       const byPath = [root, ...members].filter((pkg) => match(relativeTo(cwd, pkg.dir)) || match(relativeTo(root.dir, pkg.dir)));
-      const byName = [root, ...members].filter((pkg) => pkg.name === filter || picomatch.isMatch(pkg.name, filter));
-      const bareName = members.filter((pkg) => pkg.name.split("/")[1] === filter);
-      return byName.length ? byName : byPath.length ? byPath : bareName;
+      const byName = [root, ...members].filter((pkg) => pkg.name === target || picomatch.isMatch(pkg.name, target));
+      const bareName = members.filter((pkg) => pkg.name.split("/")[1] === target);
+      const selected = byName.length ? byName : byPath.length ? byPath : bareName;
+      if (!selected.length || (!before && !after)) return selected;
+
+      const next = before
+        ? (pkg: Package): Package[] => members.filter((candidate) => workspaceLinks(candidate, members).includes(pkg))
+        : (pkg: Package): Package[] => workspaceLinks(pkg, members);
+      const reached = new Set<Package>(selected);
+      const pending = [...selected];
+      for (let i = 0; i < pending.length; i++) {
+        for (const linked of next(pending[i]!)) {
+          if (reached.has(linked)) continue;
+          reached.add(linked);
+          pending.push(linked);
+        }
+      }
+      if (before?.endsWith("^") || after?.startsWith("^")) selected.forEach((pkg) => reached.delete(pkg));
+      return [...reached];
     };
     const wanted = new Set<Package>();
     const positive = filters.filter((filter) => !filter.startsWith("!"));
