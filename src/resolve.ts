@@ -80,7 +80,7 @@ const CMDLET_STARTS_PROGRAMS = /^(Start-Process|Start-Job|Invoke-Expression|Invo
 const XARGS_VALUE = /^(-[0oprtx]*[adEILnPsJRS]|--(arg-file|delimiter|max-args|max-procs|max-chars|process-slot-var))$/;
 /** Programs that often come after a wrapper, as in `retry 3 npx jest`. */
 const WRAPPED = /^(npx|npm|pnpm|pnpx|yarn|bun|bunx|node)$/;
-const WRAPPED_RUNNER = /^(vitest|jest|playwright)$/;
+const WRAPPED_RUNNER = /^(vitest|jest|mocha|playwright)$/;
 const TEST_ARGUMENT = /^(run-?)?(unit-?|e2e-?|integration-?)?tests?([:_-].*)?$/i;
 
 export class Resolver {
