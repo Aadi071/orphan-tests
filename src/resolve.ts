@@ -230,7 +230,8 @@ export class Resolver {
       case "doppler":
       case "op":
       case "infisical":
-      case "with-env": {
+      case "with-env":
+      case "percy": {
         const split = args.indexOf("--");
         return split >= 0 ? next(args.slice(split + 1)) : void out.unrelated.add(full);
       }
