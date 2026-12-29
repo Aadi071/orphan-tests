@@ -10,7 +10,7 @@ const HELP = `Usage: orphan-tests [folder] [options]
 Reports test files that no automatic CI job runs, and why.
 
 Options:
-  -f, --format <name>  text (default), json or github
+  -f, --format <name>  text (default), json, github or markdown
   -c, --config <file>  config file, relative to the repo root
       --verbose        also show commands, notes and assumptions
   -h, --help           show this help
