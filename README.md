@@ -34,17 +34,23 @@ To keep the version fixed, add it to your project with `npm install --save-dev o
 | Option | Meaning |
 |---|---|
 | `[folder]` | Any folder in the repo. Default: the current one |
-| `-f, --format` | `text`, `json` or `github` (pull request annotations) |
+| `-f, --format` | `text`, `json`, `github` (pull request annotations) or `markdown` (job summary) |
 | `-c, --config` | Config file, relative to the repo root |
 | `--verbose` | Also show the commands found, and what was assumed |
 
-JSON output follows [`schema/report.schema.json`](schema/report.schema.json).
+JSON output follows [`schema/report.schema.json`](schema/report.schema.json). Markdown output starts with the totals, then groups files by status and reason; it can be appended to `GITHUB_STEP_SUMMARY`.
 
 ### In GitHub Actions
 
 ```yaml
 - run: npm ci
 - run: npx orphan-tests --format github
+```
+
+To write a Markdown report to the job summary instead, use:
+
+```yaml
+- run: npx orphan-tests --format markdown >> "$GITHUB_STEP_SUMMARY"
 ```
 
 ## What the results mean
