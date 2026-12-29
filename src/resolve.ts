@@ -193,6 +193,32 @@ export class Resolver {
     let shellFile: string | undefined = line[0];
     // Wrappers: the real command comes later on the line.
     switch (name) {
+      case "volta":
+      case "fnm": {
+        const subcommand = args.shift();
+        const expected = name === "volta" ? "run" : "exec";
+        if (subcommand !== expected) return void out.unrelated.add(full);
+
+        const valueOption = name === "volta" ? "--node" : "--using";
+        while (args[0]?.startsWith("-")) {
+          const option = args.shift()!;
+          if (option === valueOption) {
+            if (!args[0] || args[0]!.startsWith("-")) {
+              return unclear(`${name} ${expected} needs a value for ${valueOption}`);
+            }
+            args.shift();
+          } else if (option.startsWith(`${valueOption}=`)) {
+            if (option === `${valueOption}=`) {
+              return unclear(`${name} ${expected} needs a value for ${valueOption}`);
+            }
+          } else if (name === "volta" && option === "--no-prompt") {
+            // This flag changes prompting, not the command being executed.
+          } else {
+            return unclear(`unsupported ${name} ${expected} option ${option}`);
+          }
+        }
+        return args.length ? next(args) : unclear(`${name} ${expected} has no command to run`);
+      }
       case "cross-env":
       case "cross-env-shell":
         return next(dropFlags(args));
