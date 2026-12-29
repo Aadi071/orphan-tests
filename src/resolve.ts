@@ -234,6 +234,11 @@ export class Resolver {
         const split = args.indexOf("--");
         return split >= 0 ? next(args.slice(split + 1)) : void out.unrelated.add(full);
       }
+      case "mise": {
+        if (args[0] !== "exec" && args[0] !== "x") return unclear("mise is not supported");
+        const split = args.indexOf("--", 1);
+        return split >= 0 ? next(args.slice(split + 1)) : unclear("mise exec needs -- before the command");
+      }
       case "dotenv":
       case "env-cmd": {
         const split = args.indexOf("--");

@@ -173,6 +173,8 @@ describe("commands that reach a runner", () => {
     ["node --experimental-vm-modules node_modules/jest/bin/jest.js a", [".: jest a"]],
     ["./node_modules/.bin/vitest run", [".: vitest"]],
     ["cross-env TZ=UTC NODE_ENV=test jest a", [".: jest a"]],
+    ["mise exec node@22 -- npx jest a", [".: jest a"]],
+    ["mise x -- npx jest a", [".: jest a"]],
     ["CI=1 jest 'a b'", [".: jest a b"]],
     ["bash -c 'cd packages/one && jest'", ["packages/one: jest"]],
     ["bash calls.sh", [".: jest"]],
@@ -309,6 +311,8 @@ describe("commands that reach a runner", () => {
 describe("commands that are unclear", () => {
   it.each([
     "npx turbo run test",
+    "mise run test",
+    "mise exec node@22",
     "nx affected -t lint test",
     "make",
     "npx cypress run",
