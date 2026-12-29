@@ -4,6 +4,7 @@ import type { TrackedFiles } from "./files.js";
 import type { Package, Packages } from "./packages.js";
 import { toPosix } from "./paths.js";
 import { parsePowerShell } from "./powershell.js";
+import { nodeRunIndex } from "./runners/node.js";
 import { mentionsRunner, Scripts, TEST_FILE } from "./scripts.js";
 import { evaluate, isShellGlob, isUnresolved, markExpressions, parseShell, showWord, textWord, withoutGlobMarks, type ShellItem, type Word } from "./shell.js";
 import { Turbo, ambiguousWorkspaceLinks, workspaceLinks } from "./turbo.js";
@@ -78,6 +79,8 @@ const CMDLET = /^[A-Z][A-Za-z]*-[A-Z]\w+$/;
 const CMDLET_STARTS_PROGRAMS = /^(Start-Process|Start-Job|Invoke-Expression|Invoke-Command)$/;
 /** Options of `xargs` whose value is the next word. */
 const XARGS_VALUE = /^(-[0oprtx]*[adEILnPsJRS]|--(arg-file|delimiter|max-args|max-procs|max-chars|process-slot-var))$/;
+const CONCURRENTLY_VALUE = words("-n --names -c --prefix-colors -p --prefix -l --prefix-length -t --timestamp-format -m --max-processes -s --success --hide --show --default-input-target -ks --kill-signal --kill-timeout --restart-tries --restart-delay");
+const CONCURRENTLY_SWITCH = words("-k --kill-others --kill-others-on-fail -r --raw -g --group -i --handle-input --no-color --timings --pad-prefix");
 /** Programs that often come after a wrapper, as in `retry 3 npx jest`. */
 const WRAPPED = /^(npx|npm|pnpm|pnpx|yarn|bun|bunx|node)$/;
 const WRAPPED_RUNNER = /^(vitest|jest|playwright)$/;
@@ -295,9 +298,9 @@ export class Resolver {
       }
       case "node": {
         // `node --run <script>` runs a package.json script, without pre/post scripts.
-        const runAt = args.findIndex((word) => word === "--run" || word.startsWith("--run="));
-        const firstPositional = args.findIndex((word) => !word.startsWith("-"));
-        if (runAt >= 0 && (firstPositional < 0 || runAt < firstPositional)) {
+        const runAt = nodeRunIndex(args);
+        if (typeof runAt === "string") return unclear(`unknown Node option before --run: ${runAt}`);
+        if (runAt >= 0) {
           const flag = args[runAt]!;
           const scriptName = flag === "--run" ? args[runAt + 1] : flag.slice("--run=".length);
           if (!scriptName || scriptName.startsWith("-") || isUnresolved(scriptName)) {
@@ -322,12 +325,36 @@ export class Resolver {
       case "run-s":
       case "run-p":
         return this.runAll(args, state, stack, out, unclear);
-      case "concurrently":
-        for (const inner of args.filter((word) => !word.startsWith("-") && /\s|:/.test(word))) {
+      case "concurrently": {
+        const commands: string[] = [];
+        let options = true;
+        for (let i = 0; i < args.length; i++) {
+          const word = args[i]!;
+          if (options && word === "--") {
+            options = false;
+          } else if (options && word.startsWith("-")) {
+            const [flag] = word.split("=", 1);
+            const combinedSwitches = /^-[a-z]{2,}$/.test(word) &&
+              [...word.slice(1)].every((letter) => CONCURRENTLY_SWITCH.has(`-${letter}`));
+            if (CONCURRENTLY_VALUE.has(flag!)) {
+              if (word.includes("=")) continue;
+              if (args[i + 1] === undefined || args[i + 1]!.startsWith("-")) {
+                return unclear(`concurrently option ${flag} has no value`);
+              }
+              i++;
+            } else if (!CONCURRENTLY_SWITCH.has(word) && !combinedSwitches) {
+              return unclear(`concurrently option ${word} is not supported`);
+            }
+          } else {
+            commands.push(word);
+          }
+        }
+        for (const inner of commands) {
           const short = /^(npm|pnpm|yarn|bun):(\S+)$/.exec(inner);
           this.items(parseShell(short ? `${short[1]} run ${short[2]}` : inner), state, stack, out);
         }
         return;
+      }
       case "npx":
       case "bunx":
       case "pnpx":

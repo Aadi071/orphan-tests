@@ -167,6 +167,16 @@ describe("F7 doubt", () => {
     expect(exitCode(report)).toBe(0);
   });
 
+  it("reports unconfirmed when an unknown Node option precedes --run", async () => {
+    const { status, report } = await check({
+      [CI]: workflow("node --title t --run test"),
+      "package.json": { scripts: { test: "vitest run" } },
+      "a.test.ts": vitestFile,
+    });
+    expect(status).toEqual({ "a.test.ts": "unconfirmed" });
+    expect(exitCode(report)).toBe(2);
+  });
+
   it("reports unconfirmed when the shell script chooses a runner at runtime", async () => {
     const { status, report } = await check({
       [CI]: workflow("./run.sh"),

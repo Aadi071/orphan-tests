@@ -210,6 +210,14 @@ describe("commands that reach a runner", () => {
     // Unlike `npm test`, `node --run test` does not run `pretest`.
     ["node --run test", [".: vitest"]],
     ["node --run test:a -- c", [".: jest a c"]],
+    ["node --env-file .env --run test", [".: vitest"]],
+    ["node --env-file=.env --run test", [".: vitest"]],
+    ["node -r ./setup.js --conditions dev --run=test:a -- c", [".: jest a c"]],
+    ["node script.js --run test", []],
+    ["node --no-warnings script.ts --run test", []],
+    ["node --experimental-vm-modules node_modules/vitest/vitest.mjs --run", [".: vitest"]],
+    ["node --no-warnings ./node_modules/.bin/vitest --run a", [".: vitest a"]],
+    ["node --env-file .env script.js --run test", []],
     ["npm run test --workspace=@x/one", ["packages/one: jest one"]],
     ["npm test -w packages/two", ["packages/two: jest two"]],
     ["npm test --workspaces", ["packages/one: jest one", "packages/two: jest two"]],
@@ -229,6 +237,15 @@ describe("commands that reach a runner", () => {
     ["yarn workspaces foreach -A --include @x/one --include @x/two run test", ["packages/one: jest one", "packages/two: jest two"]],
     ["yarn workspaces foreach -A --include ./packages/one run test", ["packages/one: jest one"]],
     ["concurrently -k 'jest a' npm:test:b", [".: jest a", ".: jest b"]],
+    ["concurrently jest", [".: jest"]],
+    ["concurrently -kr npm:test:a npm:test:b", [".: jest a", ".: jest b"]],
+    ["concurrently -i jest", [".: jest"]],
+    ["concurrently --handle-input jest", [".: jest"]],
+    ["concurrently --handle-input --default-input-target jest vitest", [".: vitest"]],
+    ["concurrently --default-input-target=jest vitest", [".: vitest"]],
+    ["concurrently -n a,b 'jest a' 'jest b'", [".: jest a", ".: jest b"]],
+    ["concurrently --names=jest vitest", [".: vitest"]],
+    ["concurrently -n jest -- vitest", [".: vitest"]],
     ["echo jest && npm ci && npm run build", []],
     ["jest --version", []],
     ['pnpm run "/^test:.*/"', [".: jest a", ".: jest b"]],
@@ -239,6 +256,12 @@ describe("commands that reach a runner", () => {
   ])("%s", (run, expected) => {
     expect(calls(run)).toEqual(expected);
     expect(unclear(run)).toEqual([]);
+  });
+
+  it.each(["--unknown", "-kz", "--default-input-target --"])("keeps concurrently %s unconfirmed", (options) => {
+    const command = `concurrently ${options} jest`;
+    expect(calls(command)).toEqual([]);
+    expect(unclear(command)).toHaveLength(1);
   });
 
   it.each<[string, string[]]>([
@@ -306,6 +329,11 @@ describe("commands that are unclear", () => {
     "$RUNNER test",
     "npm run missing",
     "node --run missing",
+    "node --title t --run test",
+    "node --disable-warning DEP0040 --run test",
+    "node --dns-result-order ipv4first --run test",
+    "node --unknown-option --run=test",
+    "node -- --run test",
     "pnpm --filter '...[origin/main]' test",
     "yarn workspaces foreach -A --from packages/one run test",
     "yarn workspaces foreach -A --since main run test",
