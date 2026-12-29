@@ -78,8 +78,8 @@ const CMDLET = /^[A-Z][A-Za-z]*-[A-Z]\w+$/;
 const CMDLET_STARTS_PROGRAMS = /^(Start-Process|Start-Job|Invoke-Expression|Invoke-Command)$/;
 /** Options of `xargs` whose value is the next word. */
 const XARGS_VALUE = /^(-[0oprtx]*[adEILnPsJRS]|--(arg-file|delimiter|max-args|max-procs|max-chars|process-slot-var))$/;
-const CONCURRENTLY_VALUE = words("-n --names -c --prefix-colors -p --prefix -l --prefix-length -t --timestamp-format -m --max-processes -s --success --hide --show -ks --kill-signal --kill-timeout --restart-tries --restart-delay");
-const CONCURRENTLY_SWITCH = words("-k --kill-others --kill-others-on-fail -r --raw -g --group --no-color --timings --pad-prefix");
+const CONCURRENTLY_VALUE = words("-n --names -c --prefix-colors -p --prefix -l --prefix-length -t --timestamp-format -m --max-processes -s --success --hide --show --default-input-target -ks --kill-signal --kill-timeout --restart-tries --restart-delay");
+const CONCURRENTLY_SWITCH = words("-k --kill-others --kill-others-on-fail -r --raw -g --group -i --handle-input --no-color --timings --pad-prefix");
 /** Programs that often come after a wrapper, as in `retry 3 npx jest`. */
 const WRAPPED = /^(npx|npm|pnpm|pnpx|yarn|bun|bunx|node)$/;
 const WRAPPED_RUNNER = /^(vitest|jest|playwright)$/;
@@ -316,13 +316,15 @@ export class Resolver {
             options = false;
           } else if (options && word.startsWith("-")) {
             const [flag] = word.split("=", 1);
+            const combinedSwitches = /^-[a-z]{2,}$/.test(word) &&
+              [...word.slice(1)].every((letter) => CONCURRENTLY_SWITCH.has(`-${letter}`));
             if (CONCURRENTLY_VALUE.has(flag!)) {
               if (word.includes("=")) continue;
               if (args[i + 1] === undefined || args[i + 1]!.startsWith("-")) {
                 return unclear(`concurrently option ${flag} has no value`);
               }
               i++;
-            } else if (!CONCURRENTLY_SWITCH.has(word)) {
+            } else if (!CONCURRENTLY_SWITCH.has(word) && !combinedSwitches) {
               return unclear(`concurrently option ${word} is not supported`);
             }
           } else {

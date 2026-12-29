@@ -126,6 +126,11 @@ describe("commands that reach a runner", () => {
     ["yarn workspaces foreach -A run test", ["packages/one: jest one", "packages/two: jest two"]],
     ["concurrently -k 'jest a' npm:test:b", [".: jest a", ".: jest b"]],
     ["concurrently jest", [".: jest"]],
+    ["concurrently -kr npm:test:a npm:test:b", [".: jest a", ".: jest b"]],
+    ["concurrently -i jest", [".: jest"]],
+    ["concurrently --handle-input jest", [".: jest"]],
+    ["concurrently --handle-input --default-input-target jest vitest", [".: vitest"]],
+    ["concurrently --default-input-target=jest vitest", [".: vitest"]],
     ["concurrently -n a,b 'jest a' 'jest b'", [".: jest a", ".: jest b"]],
     ["concurrently --names=jest vitest", [".: vitest"]],
     ["concurrently -n jest -- vitest", [".: vitest"]],
@@ -141,9 +146,10 @@ describe("commands that reach a runner", () => {
     expect(unclear(run)).toEqual([]);
   });
 
-  it("keeps unsupported concurrently options unconfirmed", () => {
-    expect(calls("concurrently --unknown jest")).toEqual([]);
-    expect(unclear("concurrently --unknown jest")).toHaveLength(1);
+  it.each(["--unknown", "-kz", "--default-input-target --"])("keeps concurrently %s unconfirmed", (options) => {
+    const command = `concurrently ${options} jest`;
+    expect(calls(command)).toEqual([]);
+    expect(unclear(command)).toHaveLength(1);
   });
 
   it.each<[string, string[]]>([
