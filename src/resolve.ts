@@ -207,12 +207,26 @@ export class Resolver {
         while (rest[0]?.startsWith("-")) if ((name === "nice" ? /^(-n|--adjustment)$/ : /^(-[ug]|--user|--group)$/).test(rest.shift()!)) rest.shift();
         return rest.length ? next(rest) : void out.unrelated.add(full);
       }
+      case "c8":
+      case "nyc": {
+        // Coverage options such as `--reporter lcov` carry a value that is not the command;
+        // boolean options such as `--all` must not swallow it. Unknown options are treated as
+        // boolean, so a value we do not know about is reported unclear rather than followed.
+        const rest = [...args];
+        const valueOption = name === "c8"
+          ? /^(-r|--reporter|-t|--temp-directory|--reports-dir|--exclude|--include|-e|--extension|--src|-c|--config|--lines|--functions|--branches|--statements|--watermarks)$/
+          : /^(-r|--reporter|-t|--temp-dir|--report-dir|-x|--exclude|-n|--include|-e|--extension|-i|--require|--cache-dir|--cwd|--lines|--functions|--branches|--statements|--watermarks)$/;
+        while (rest[0]?.startsWith("-")) {
+          const flag = rest.shift()!;
+          if (flag === "--") break;
+          if (valueOption.test(flag)) rest.shift();
+        }
+        return rest.length ? next(rest) : void out.unrelated.add(full);
+      }
       case "exec":
       case "nohup":
       case "xvfb-run":
       case "time":
-      case "c8":
-      case "nyc":
       case "dotenvx":
       case "stdbuf":
       case "setsid":
