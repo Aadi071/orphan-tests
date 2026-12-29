@@ -1,0 +1,86 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "orphan-tests configuration",
+  "description": "Configuration for orphan-tests, stored as orphan-tests.config.json in the repository root.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "URL of this JSON Schema, used by editors for validation and completion."
+    },
+    "ignore": {
+      "type": "array",
+      "description": "Test files or folders that are intentionally excluded from CI reporting.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "reason"],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": ".*\\S.*",
+            "description": "A repository-relative glob pattern identifying files to ignore."
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": ".*\\S.*",
+            "description": "A short explanation of why these tests are intentionally excluded."
+          }
+        }
+      }
+    },
+    "commands": {
+      "type": "array",
+      "description": "Additional commands to treat as CI test commands, or explanations for commands the analyzer cannot follow.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "cwd": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": ".*\\S.*",
+            "description": "Working directory relative to the repository root. Defaults to the repository root."
+          },
+          "run": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": ".*\\S.*",
+            "description": "A test command to analyze as if CI ran it from cwd."
+          },
+          "replaces": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": ".*\\S.*",
+            "description": "The exact unclear command from the report that this entry explains."
+          }
+        },
+        "anyOf": [
+          { "required": ["run"] },
+          { "required": ["replaces"] }
+        ]
+      }
+    },
+    "candidates": {
+      "type": "array",
+      "description": "Additional glob patterns for test files with names not recognized by the built-in candidate patterns.",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": ".*\\S.*"
+      }
+    },
+    "plugins": {
+      "type": "array",
+      "description": "Repository-relative paths to local runner or CI plugin modules to load.",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": ".*\\S.*"
+      }
+    }
+  }
+}

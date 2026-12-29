@@ -65,6 +65,7 @@ Optional file `orphan-tests.config.json` in the repo root:
 
 ```json
 {
+  "$schema": "https://unpkg.com/orphan-tests@latest/schema/config.schema.json",
   "ignore": [{ "path": "tests/manual/**", "reason": "Needs a real card reader" }],
   "commands": [
     { "cwd": "packages/api", "run": "vitest run", "replaces": "make test" }
