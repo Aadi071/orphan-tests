@@ -234,10 +234,59 @@ export class Resolver {
         const split = args.indexOf("--");
         return split >= 0 ? next(args.slice(split + 1)) : void out.unrelated.add(full);
       }
-      case "dotenv":
-      case "env-cmd": {
+      case "dotenv": {
         const split = args.indexOf("--");
         return split >= 0 ? next(args.slice(split + 1)) : unclear("could not tell where the wrapped command starts");
+      }
+      case "env-cmd": {
+        const valueOptions = new Set(["-f", "--file"]);
+        const environmentOptions = new Set(["-e", "--environments"]);
+        const booleanOptions = new Set([
+          "-v", "--version", "-x", "--expand-envs", "--recursive", "--fallback",
+          "--no-override", "--silent", "--use-shell", "--verbose", "-h", "--help",
+        ]);
+        const split = args.indexOf("--");
+        const prefix = split < 0 ? args : args.slice(0, split);
+        const rest = split < 0 ? undefined : args.slice(split + 1);
+        for (let i = 0; i < prefix.length;) {
+          const word = prefix[i];
+          if (word === undefined) break;
+          if (valueOptions.has(word)) {
+            const value = prefix[i + 1];
+            if (!value || value.startsWith("-")) return unclear(`env-cmd ${word} needs a value`);
+            i += 2;
+            continue;
+          }
+          if (word.startsWith("--file=")) {
+            i++;
+            continue;
+          }
+          if (environmentOptions.has(word)) {
+            if (split < 0) return unclear("env-cmd environment lists can consume multiple values; use -- before the command");
+            const value = prefix[i + 1];
+            if (!value || value.startsWith("-")) return unclear(`env-cmd ${word} needs a value`);
+            i++;
+            while (i < prefix.length) {
+              const environment = prefix[i];
+              if (!environment || environment.startsWith("-")) break;
+              i++;
+            }
+            continue;
+          }
+          if (word.startsWith("--environments=")) {
+            i++;
+            continue;
+          }
+          if (booleanOptions.has(word)) {
+            i++;
+            continue;
+          }
+          if (word.startsWith("-")) return unclear(`env-cmd option ${word} is not supported`);
+          if (split >= 0) return unclear("unexpected positional argument before --");
+          return next(prefix.slice(i));
+        }
+        if (rest) return next(rest);
+        return void out.unrelated.add(full);
       }
       case "xargs": {
         const rest = [...args];
