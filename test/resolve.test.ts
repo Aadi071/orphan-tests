@@ -82,6 +82,8 @@ describe("commands that reach a runner", () => {
     ["node --experimental-vm-modules node_modules/jest/bin/jest.js a", [".: jest a"]],
     ["node --run test:a", [".: jest a"]],
     ["node --run test", [".: vitest"]],
+    ["node --run=test", [".: vitest"]],
+    ["node --run test -- x", [".: vitest x"]],
     ["./node_modules/.bin/vitest run", [".: vitest"]],
     ["cross-env TZ=UTC NODE_ENV=test jest a", [".: jest a"]],
     ["CI=1 jest 'a b'", [".: jest a b"]],

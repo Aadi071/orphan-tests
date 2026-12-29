@@ -294,14 +294,17 @@ export class Resolver {
         break;
       }
       case "node": {
-        if (args[0] === "--run") {
-          const name = args[1];
+        const runOption = args[0];
+        if (runOption === "--run" || runOption?.startsWith("--run=")) {
+          const name = runOption === "--run" ? args[1] : runOption.slice("--run=".length);
           const pkg = this.packages.nearest(state.cwd);
           if (!name) return unclear("node --run needs a script name");
           if (!pkg) return unclear("no package.json was found");
           if (pkg.scripts[name] === undefined) return unclear(`there is no script called ${name}`);
           // Node runs the named script directly; unlike npm run, it skips pre/post scripts.
-          return this.script(pkg, name, args.slice(2), state, stack, out, false);
+          const extra = args.slice(runOption === "--run" ? 2 : 1);
+          if (extra[0] === "--") extra.shift();
+          return this.script(pkg, name, extra, state, stack, out, false);
         }
         // `node --some-flag node_modules/jest/bin/jest.js` starts Jest itself.
         const at = args.findIndex((word) => !word.startsWith("-"));
