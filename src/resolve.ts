@@ -607,7 +607,7 @@ export class Resolver {
 
     let targets: (Package | undefined)[] = [this.packages.nearest(cwd)];
     if (filters.length || recursive) {
-      const picked = this.select(cwd, filters, includeRoot, pm === "pnpm");
+      const picked = this.select(cwd, filters, includeRoot, pm === "pnpm", pm !== "yarn");
       if (typeof picked === "string") return unclear(picked);
       targets = picked;
       ifPresent ||= recursive || pm === "pnpm";
@@ -650,6 +650,7 @@ export class Resolver {
     filters: string[],
     includeRoot: boolean,
     strictWorkspaceLinks = false,
+    allowBareNameFallback = true,
   ): Package[] | string {
     const root = this.packages.workspaceRoot(cwd);
     if (!root) return "no workspaces were found for this command";
@@ -664,7 +665,9 @@ export class Resolver {
       const match = picomatch(folder.replace(/^\.\//, "").replace(/\/$/, ""));
       const byPath = [root, ...members].filter((pkg) => match(relativeTo(cwd, pkg.dir)) || match(relativeTo(root.dir, pkg.dir)));
       const byName = [root, ...members].filter((pkg) => pkg.name === target || picomatch.isMatch(pkg.name, target));
-      const bareName = members.filter((pkg) => pkg.name.split("/")[1] === target);
+      const bareName = allowBareNameFallback
+        ? members.filter((pkg) => pkg.name.split("/")[1] === target)
+        : [];
       const selected = byName.length ? byName : byPath.length ? byPath : bareName;
       if (!selected.length || (!before && !after)) return selected;
 
