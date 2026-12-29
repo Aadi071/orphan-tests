@@ -81,6 +81,28 @@ describe("pnpm dependency filters", () => {
   const graphResolver = new Resolver(graphRoot, new Packages(graphRoot, graphTracked), [vitest, jest, playwright, nodeTest(graphRoot, new TrackedFiles(graphRoot, graphTracked))], new TrackedFiles(graphRoot, graphTracked));
   const selected = (filter: string): string[] => graphResolver.resolve(`pnpm --filter ${filter} test`, graphRoot).calls.map(({ call }) => call.args[0]!).sort();
   const uncertain = (filter: string): string[] => graphResolver.resolve(`pnpm --filter '${filter}' test`, graphRoot).unclear.map(({ problem }) => problem);
+  const resolverForRange = (range: string, localVersion = "1.0.0") => {
+    const root = repo({
+      "package.json": { workspaces: ["packages/*"] },
+      "packages/web/package.json": {
+        name: "web",
+        version: "1.0.0",
+        scripts: { test: "jest web" },
+        dependencies: { ui: range },
+      },
+      "packages/ui/package.json": {
+        name: "ui",
+        version: localVersion,
+        scripts: { test: "jest ui" },
+      },
+    });
+    const tracked = trackedFiles(root);
+    const files = new TrackedFiles(root, tracked);
+    return {
+      root,
+      resolver: new Resolver(root, new Packages(root, tracked), [vitest, jest, playwright, nodeTest(root, files)], files),
+    };
+  };
 
   it.each([
     ["web...", ["core", "ui", "web"]],
@@ -95,6 +117,42 @@ describe("pnpm dependency filters", () => {
   it("combines dependency selectors with ordinary positive and negative filters", () => {
     expect(graphResolver.resolve("pnpm --filter web... --filter docs test", graphRoot).calls.map(({ call }) => call.args[0]!).sort()).toEqual(["core", "docs", "ui", "web"]);
     expect(graphResolver.resolve("pnpm --filter web... --filter !ui test", graphRoot).calls.map(({ call }) => call.args[0]!).sort()).toEqual(["core", "web"]);
+  });
+
+  it.each(["workspace:*", "file:../ui", "link:../ui"])(
+    "follows an explicit local dependency protocol (%s)",
+    (range) => {
+      const { root, resolver } = resolverForRange(range);
+      const result = resolver.resolve("pnpm --filter web... test", root);
+      expect(result.calls.map(({ call }) => call.args[0]!).sort()).toEqual(["ui", "web"]);
+      expect(result.unclear).toEqual([]);
+    },
+  );
+
+  it.each(["web...", "...ui"])(
+    "does not guess that a plain semver dependency is linked for %s",
+    (filter) => {
+      const { root, resolver } = resolverForRange("^1.0.0");
+      const result = resolver.resolve(`pnpm --filter '${filter}' test`, root);
+      expect(result.calls).toEqual([]);
+      expect(result.unclear.map(({ problem }) => problem)).toEqual([
+        expect.stringContaining("plain version range that pnpm may resolve from the registry"),
+      ]);
+    },
+  );
+
+  it("does not mark a plain range as ambiguous when it cannot match the local version", () => {
+    const { root, resolver } = resolverForRange("^2.0.0");
+    const result = resolver.resolve("pnpm --filter web... test", root);
+    expect(result.calls.map(({ call }) => call.args[0]!)).toEqual(["web"]);
+    expect(result.unclear).toEqual([]);
+  });
+
+  it("keeps a direct package selector certain when no dependency closure is requested", () => {
+    const { root, resolver } = resolverForRange("^1.0.0");
+    const result = resolver.resolve("pnpm --filter web test", root);
+    expect(result.calls.map(({ call }) => call.args[0]!)).toEqual(["web"]);
+    expect(result.unclear).toEqual([]);
   });
 
   it("keeps changed-file selectors unconfirmed", () => {

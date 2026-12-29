@@ -251,16 +251,38 @@ function closure(from: Package[], next: (pkg: Package) => Package[]): Set<Packag
 }
 
 /** The workspace packages that a package depends on. */
-export function workspaceLinks(pkg: Package, members: Package[]): Package[] {
+export function workspaceLinks(
+  pkg: Package,
+  members: Package[],
+  explicitOnly = false,
+): Package[] {
   return members.filter((other) => {
     const range = pkg.dependencies[other.name];
-    return range !== undefined && other !== pkg && isLocal(range, other.version);
+    return range !== undefined && other !== pkg && (explicitOnly ? isExplicitLocal(range) : isLocal(range, other.version));
   });
+}
+
+/** Plain ranges that could match a workspace package, but do not prove it is linked locally. */
+export function ambiguousWorkspaceLinks(pkg: Package, members: Package[]): Package[] {
+  return members.filter((other) => {
+    const range = pkg.dependencies[other.name];
+    return range !== undefined && other !== pkg && isAmbiguousLocal(range, other.version);
+  });
+}
+
+function isExplicitLocal(range: string): boolean {
+  return /^(workspace|file|link):/.test(range);
+}
+
+function isAmbiguousLocal(range: string, version: string): boolean {
+  if (isExplicitLocal(range) || /^[a-z][a-z0-9+.-]*:/i.test(range)) return false;
+  if (!/^[\s~^<>=*xXvV\d|.-]+(?:[-+][0-9A-Za-z.-]+)?$/.test(range)) return false;
+  return isLocal(range, version);
 }
 
 /** Whether a version range means the package in this repo, and not a copy from the registry. */
 function isLocal(range: string, version: string): boolean {
-  if (/^(workspace|file|link):/.test(range)) return true;
+  if (isExplicitLocal(range)) return true;
   // `npm:ui@1.0.0` names a copy, but `npm:^1.0.0` does not.
   const plain = range.replace(/^npm:/, "");
   if (plain.includes(":") || plain.includes("@", 1)) return false;
