@@ -80,6 +80,8 @@ describe("commands that reach a runner", () => {
     ["yarn jest a", [".: jest a"]],
     ["npm exec -- jest a", [".: jest a"]],
     ["node --experimental-vm-modules node_modules/jest/bin/jest.js a", [".: jest a"]],
+    ["node --run test:a", [".: jest a"]],
+    ["node --run test", [".: vitest"]],
     ["./node_modules/.bin/vitest run", [".: vitest"]],
     ["cross-env TZ=UTC NODE_ENV=test jest a", [".: jest a"]],
     ["CI=1 jest 'a b'", [".: jest a b"]],
@@ -135,6 +137,10 @@ describe("commands that reach a runner", () => {
   ])("%s", (run, expected) => {
     expect(calls(run)).toEqual(expected);
     expect(unclear(run)).toEqual([]);
+  });
+
+  it("reports a missing node --run script as unclear", () => {
+    expect(unclear("node --run missing")).toEqual(["there is no script called missing"]);
   });
 
   it.each<[string, string[]]>([

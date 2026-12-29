@@ -294,6 +294,15 @@ export class Resolver {
         break;
       }
       case "node": {
+        if (args[0] === "--run") {
+          const name = args[1];
+          const pkg = this.packages.nearest(state.cwd);
+          if (!name) return unclear("node --run needs a script name");
+          if (!pkg) return unclear("no package.json was found");
+          if (pkg.scripts[name] === undefined) return unclear(`there is no script called ${name}`);
+          // Node runs the named script directly; unlike npm run, it skips pre/post scripts.
+          return this.script(pkg, name, args.slice(2), state, stack, out, false);
+        }
         // `node --some-flag node_modules/jest/bin/jest.js` starts Jest itself.
         const at = args.findIndex((word) => !word.startsWith("-"));
         const tool = /node_modules\/(?:\.bin\/|.*\/)([\w-]+)(?:\.[cm]?js)?$/.exec((args[at] ?? "").replaceAll("\\", "/"));
@@ -655,7 +664,7 @@ export class Resolver {
     return [...wanted];
   }
 
-  private script(pkg: Package, name: string, extra: string[], state: State, stack: string[], out: Resolved): void {
+  private script(pkg: Package, name: string, extra: string[], state: State, stack: string[], out: Resolved, lifecycle = true): void {
     const id = scriptId(pkg, name);
     if (stack.includes(id)) {
       if (stack.some((entry) => entry.startsWith("shell:"))) {
@@ -663,7 +672,8 @@ export class Resolver {
       }
       return;
     }
-    for (const part of [`pre${name}`, name, `post${name}`]) {
+    const parts = lifecycle ? [`pre${name}`, name, `post${name}`] : [name];
+    for (const part of parts) {
       const text = pkg.scripts[part];
       if (text === undefined) continue;
       out.scripts.add(scriptId(pkg, part));
