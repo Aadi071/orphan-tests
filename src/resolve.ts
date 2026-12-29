@@ -6,7 +6,7 @@ import { toPosix } from "./paths.js";
 import { parsePowerShell } from "./powershell.js";
 import { mentionsRunner, Scripts, TEST_FILE } from "./scripts.js";
 import { evaluate, isShellGlob, isUnresolved, markExpressions, parseShell, showWord, textWord, withoutGlobMarks, type ShellItem, type Word } from "./shell.js";
-import { Turbo } from "./turbo.js";
+import { Turbo, ambiguousWorkspaceLinks, workspaceLinks } from "./turbo.js";
 import type { RunnerCall, RunnerPlugin } from "./types.js";
 
 export interface Resolved {
@@ -601,7 +601,7 @@ export class Resolver {
 
     let targets: (Package | undefined)[] = [this.packages.nearest(cwd)];
     if (filters.length || recursive) {
-      const picked = this.select(cwd, filters, includeRoot);
+      const picked = this.select(cwd, filters, includeRoot, pm === "pnpm");
       if (typeof picked === "string") return unclear(picked);
       targets = picked;
       ifPresent ||= recursive || pm === "pnpm";
@@ -639,33 +639,70 @@ export class Resolver {
   }
 
   /** Packages chosen by `--filter`, `--workspace` or a recursive run. Returns a message if unsupported. */
-  private select(cwd: string, filters: string[], includeRoot: boolean): Package[] | string {
+  private select(
+    cwd: string,
+    filters: string[],
+    includeRoot: boolean,
+    strictWorkspaceLinks = false,
+  ): Package[] | string {
     const root = this.packages.workspaceRoot(cwd);
     if (!root) return "no workspaces were found for this command";
     const members = this.packages.members(root);
     const everything = includeRoot ? [root, ...members] : members;
     if (!filters.length) return everything;
 
-    const matches = (filter: string): Package[] | undefined => {
-      if (/\.\.\.|\[/.test(filter)) return undefined;
-      const folder = /^\{(.+)\}$/.exec(filter)?.[1] ?? filter;
+    const matches = (filter: string): Package[] | string | undefined => {
+      const [, before, target, after] = /^(\.\.\.\^?)?(.*?)(\^?\.\.\.)?$/.exec(filter) ?? [];
+      if (!target || /[\[\]]|^\w+:/.test(target)) return undefined;
+      const folder = /^\{(.+)\}$/.exec(target)?.[1] ?? target;
       const match = picomatch(folder.replace(/^\.\//, "").replace(/\/$/, ""));
       const byPath = [root, ...members].filter((pkg) => match(relativeTo(cwd, pkg.dir)) || match(relativeTo(root.dir, pkg.dir)));
-      const byName = [root, ...members].filter((pkg) => pkg.name === filter || picomatch.isMatch(pkg.name, filter));
-      const bareName = members.filter((pkg) => pkg.name.split("/")[1] === filter);
-      return byName.length ? byName : byPath.length ? byPath : bareName;
+      const byName = [root, ...members].filter((pkg) => pkg.name === target || picomatch.isMatch(pkg.name, target));
+      const bareName = members.filter((pkg) => pkg.name.split("/")[1] === target);
+      const selected = byName.length ? byName : byPath.length ? byPath : bareName;
+      if (!selected.length || (!before && !after)) return selected;
+
+      let uncertainDependency: string | undefined;
+      const next = before
+        ? (pkg: Package): Package[] =>
+            members.filter((candidate) => {
+              if (strictWorkspaceLinks && ambiguousWorkspaceLinks(candidate, members).includes(pkg)) {
+                uncertainDependency ??= `filter ${filter} crosses a dependency with a plain version range that pnpm may resolve from the registry`;
+              }
+              return workspaceLinks(candidate, members, strictWorkspaceLinks).includes(pkg);
+            })
+        : (pkg: Package): Package[] => {
+            if (strictWorkspaceLinks && ambiguousWorkspaceLinks(pkg, members).length) {
+              uncertainDependency ??= `filter ${filter} crosses a dependency with a plain version range that pnpm may resolve from the registry`;
+            }
+            return workspaceLinks(pkg, members, strictWorkspaceLinks);
+          };
+      const reached = new Set<Package>(selected);
+      const pending = [...selected];
+      for (let i = 0; i < pending.length; i++) {
+        for (const linked of next(pending[i]!)) {
+          if (reached.has(linked)) continue;
+          reached.add(linked);
+          pending.push(linked);
+        }
+      }
+      if (uncertainDependency) return uncertainDependency;
+      if (before?.endsWith("^") || after?.startsWith("^")) selected.forEach((pkg) => reached.delete(pkg));
+      return [...reached];
     };
     const wanted = new Set<Package>();
     const positive = filters.filter((filter) => !filter.startsWith("!"));
     if (!positive.length) everything.forEach((pkg) => wanted.add(pkg));
     for (const filter of positive) {
       const found = matches(filter);
+      if (typeof found === "string") return found;
       if (!found) return `filter ${filter} is not supported`;
       if (!found.length) return `filter ${filter} matches no package`;
       found.forEach((pkg) => wanted.add(pkg));
     }
     for (const filter of filters.filter((f) => f.startsWith("!"))) {
       const found = matches(filter.slice(1));
+      if (typeof found === "string") return found;
       if (!found) return `filter ${filter} is not supported`;
       found.forEach((pkg) => wanted.delete(pkg));
     }
