@@ -43,6 +43,10 @@ export const mocha: RunnerPlugin = {
     if (rest.some((word) => /^(--version|-V|--help|-h|--list-interfaces|--list-reporters)$/.test(word))) {
       return { ...call, args: [], runsNothing: true };
     }
+    const dryRun = rest.indexOf("--dry-run");
+    if (dryRun >= 0 && rest[dryRun + 1] !== "false" && !rest.some((word) => /^--(no-dry-run|dry-run=.*)$/.test(word))) {
+      return { ...call, args: [], runsNothing: true };
+    }
     return { ...call, args: removeFlags(rest, dropped) };
   },
 

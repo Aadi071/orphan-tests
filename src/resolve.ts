@@ -222,8 +222,8 @@ export class Resolver {
       case "call":
         return next(dropFlags(args));
       case "dotenvx": {
-        if (!args.includes("run")) return void out.unrelated.add(full);
         const [command, ...rest] = dropFlags(args);
+        if (!args.includes("run") && !isUnresolved(command ?? "")) return void out.unrelated.add(full);
         if (command !== "run") return unclear("expected dotenvx run");
         if (rest[0] && !rest[0].startsWith("-")) return next(rest);
         const split = rest.indexOf("--");

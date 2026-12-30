@@ -332,6 +332,7 @@ describe("commands that are unclear", () => {
     "npm run missing",
     "dotenvx run -f .env.ci --",
     "dotenvx -l debug run -- npm test",
+    "dotenvx $OPTS -- npx jest a",
     "env-cmd --unknown jest a",
     "env-cmd -e test production jest a",
     "env-cmd -e test npm test -- --ci",
@@ -412,6 +413,7 @@ describe("commands that are unclear", () => {
 describe("commands that are unrelated", () => {
   it.each([
     "dotenvx get NODE_ENV",
+    "dotenvx get $KEY",
     "dotenvx set NODE_ENV test",
     "dotenvx encrypt",
   ])("%s", (run) => {
