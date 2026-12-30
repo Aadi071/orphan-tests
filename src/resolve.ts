@@ -216,12 +216,20 @@ export class Resolver {
       case "time":
       case "c8":
       case "nyc":
-      case "dotenvx":
       case "stdbuf":
       case "setsid":
       case "caffeinate":
       case "call":
-        return next(dropFlags(args).filter((word, i) => !(name === "dotenvx" && i === 0 && word === "run")));
+        return next(dropFlags(args));
+      case "dotenvx": {
+        if (!args.includes("run")) return void out.unrelated.add(full);
+        const [command, ...rest] = dropFlags(args);
+        if (command !== "run") return unclear("expected dotenvx run");
+        if (rest[0] && !rest[0].startsWith("-")) return next(rest);
+        const split = rest.indexOf("--");
+        if (split < 0 || !rest[split + 1]) return unclear("expected a command after dotenvx run --");
+        return next(rest.slice(split + 1));
+      }
       case "timeout": {
         const rest = [...args];
         while (rest[0]?.startsWith("-")) if (/^(-k|-s|--kill-after|--signal)$/.test(rest.shift()!)) rest.shift();
