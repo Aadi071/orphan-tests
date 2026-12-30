@@ -266,11 +266,16 @@ export class Resolver {
             const value = prefix[i + 1];
             if (!value || value.startsWith("-")) return unclear(`env-cmd ${word} needs a value`);
             i++;
+            const start = i;
             while (i < prefix.length) {
               const environment = prefix[i];
               if (!environment || environment.startsWith("-")) break;
               i++;
             }
+            // env-cmd 10 takes one value here and runs the rest; 11 takes every word up to --.
+            const swallowed = prefix.slice(start + 1, i);
+            const mayBeCommand = swallowed.some((_, j) => this.mayStartTests([{ type: "command", words: swallowed.slice(j).map(withFileNames) }], state, stack));
+            if (mayBeCommand || !rest?.[0] || rest[0].startsWith("-")) return unclear("could not tell where the wrapped command starts");
             continue;
           }
           if (word.startsWith("--environments=")) {
