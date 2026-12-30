@@ -282,8 +282,8 @@ export class Resolver {
             continue;
           }
           if (word.startsWith("-")) return unclear(`env-cmd option ${word} is not supported`);
-          if (split >= 0) return unclear("unexpected positional argument before --");
-          return next(prefix.slice(i));
+          // A later -- belongs to the wrapped command (e.g. npm test -- --ci).
+          return next(args.slice(i));
         }
         if (rest) return next(rest);
         return void out.unrelated.add(full);
