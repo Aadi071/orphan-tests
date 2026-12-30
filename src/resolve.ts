@@ -83,7 +83,7 @@ const CONCURRENTLY_VALUE = words("-n --names -c --prefix-colors -p --prefix -l -
 const CONCURRENTLY_SWITCH = words("-k --kill-others --kill-others-on-fail -r --raw -g --group -i --handle-input --no-color --timings --pad-prefix");
 /** Programs that often come after a wrapper, as in `retry 3 npx jest`. */
 const WRAPPED = /^(npx|npm|pnpm|pnpx|yarn|bun|bunx|node)$/;
-const WRAPPED_RUNNER = /^(vitest|jest|playwright)$/;
+const WRAPPED_RUNNER = /^(vitest|jest|mocha|playwright)$/;
 const TEST_ARGUMENT = /^(run-?)?(unit-?|e2e-?|integration-?)?tests?([:_-].*)?$/i;
 
 export class Resolver {
