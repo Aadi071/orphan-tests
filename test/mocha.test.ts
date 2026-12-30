@@ -2,9 +2,37 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { mocha } from "../src/runners/mocha.js";
-import { repo } from "./fixture.js";
+import { repo, type Files } from "./fixture.js";
 
 describe("mocha runner", () => {
+  it.each<[string, string[], Files, string[]]>([
+    ["default discovery", [], {}, ["test/example.cjs", "test/ignored.cjs"]],
+    ["--recursive", ["--recursive"], {}, ["test/example.cjs", "test/ignored.cjs", "test/nested/deep.cjs"]],
+    ["--ignore", ["--recursive", "--ignore", "test/ignored.cjs"], {}, ["test/example.cjs", "test/nested/deep.cjs"]],
+    ["positional file args", ["spec/other.cjs", "test/nested/deep.cjs"], {}, ["spec/other.cjs", "test/nested/deep.cjs"]],
+    [".mocharc.json", [], {
+      ".mocharc.json": { spec: ["spec"], recursive: true, ignore: ["spec/ignored.cjs"] },
+    }, ["spec/other.cjs", "spec/nested/deep.cjs"]],
+  ])("collects files with real installed Mocha using %s without executing test bodies", async (_, args, config, expected) => {
+    const body = 'it("must not run", () => { require("node:fs").writeFileSync("marker", ""); throw new Error("test body executed"); });';
+    // Fixtures live inside this project and resolve its installed Mocha dependency.
+    const dir = repo({
+      "package.json": { private: true },
+      "test/example.cjs": body,
+      "test/ignored.cjs": body,
+      "test/nested/deep.cjs": body,
+      "spec/other.cjs": body,
+      "spec/ignored.cjs": body,
+      "spec/nested/deep.cjs": body,
+      ...config,
+    });
+    const files = await mocha.listFiles({ runner: "mocha", cwd: dir, args });
+    expect(files.sort()).toEqual(
+      expected.map((file) => path.join(dir, file)).sort(),
+    );
+    expect(existsSync(path.join(dir, "marker"))).toBe(false);
+  });
+
   it.each(["cjs", "js"])("collects files using .%s CLI modules without executing tests", async (extension) => {
     const dir = repo({
       "node_modules/mocha/package.json": {
