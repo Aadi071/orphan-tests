@@ -79,4 +79,11 @@ describe("mocha runner", () => {
       });
     }
   });
+
+  it("knows that a dry run executes no tests, unless it is turned off", () => {
+    expect(mocha.parse(["mocha", "--dry-run", "test/a.js"], "/repo")).toMatchObject({ runsNothing: true });
+    for (const flags of [["--dry-run=false"], ["--dry-run", "false"], ["--dry-run", "--no-dry-run"]]) {
+      expect(mocha.parse(["mocha", ...flags], "/repo")).not.toHaveProperty("runsNothing");
+    }
+  });
 });
