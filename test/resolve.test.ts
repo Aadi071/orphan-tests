@@ -13,11 +13,13 @@ import { repo } from "./fixture.js";
 
 const root = repo({
   "package.json": {
+    private: true,
+    packageManager: "yarn@4.19.0",
     workspaces: ["packages/*", "!packages/skip"],
     scripts: { cycle: "./package-cycle.sh", test: "vitest run", "test:a": "jest a", "test:b": "jest b", all: "run-s test:*", pretest: "jest pre", build: "node build.js" },
   },
   "packages/one/package.json": { name: "@x/one", scripts: { test: "jest one" } },
-  "packages/two/package.json": { name: "@x/two", scripts: { test: "jest two" } },
+  "packages/two/package.json": { name: "@x/two", private: true, scripts: { test: "jest two" } },
   "packages/skip/package.json": { name: "skip", scripts: { test: "jest skip" } },
   "build.js": "console.log(1)",
   "commented.js": "/* runs in the test job */\n// test\nconsole.log(1)",
@@ -175,6 +177,7 @@ describe("commands that reach a runner", () => {
     ["cross-env TZ=UTC NODE_ENV=test jest a", [".: jest a"]],
     ["percy exec -- npx playwright test", [".: playwright"]],
     ["percy exec -- npx jest a", [".: jest a"]],
+    ["percy exec --parallel -- npm run test:a -- --ci", [".: jest a --ci"]],
     ["CI=1 jest 'a b'", [".: jest a b"]],
     ["bash -c 'cd packages/one && jest'", ["packages/one: jest"]],
     ["bash calls.sh", [".: jest"]],
@@ -183,6 +186,14 @@ describe("commands that reach a runner", () => {
     ["bash -e -o pipefail -- ./calls.sh", [".: jest"]],
     ["bash ./calls.sh -c unrelated", [".: jest"]],
     ["./clean.sh", [".: jest"]],
+    ["bash < calls.sh", [".: jest"]],
+    ["< calls.sh sudo bash -e", [".: jest"]],
+    ["bash -s -- arg < 'scripts/ci.sh'", ["packages/one: jest one"]],
+    ["cd packages/one && bash < ../../command.sh 2>&1 | tee log", ["packages/one: jest"]],
+    ["cat calls.sh | bash", [".: jest"]],
+    ["cat < ./calls.sh |\n  sh -s -- arg", [".: jest"]],
+    ["cat calls.sh || jest a", [".: jest a"]],
+    ["bash -c 'jest a' < calls.sh", [".: jest a"]],
     ["bash globs.sh", [".: jest lib/**/*.test.mjs"]],
     ["bash zsh.sh", [".: jest lib/**/*.test.mjs"]],
     ["command npx jest a", [".: jest a"]],
@@ -203,7 +214,17 @@ describe("commands that reach a runner", () => {
     ["jest a > log.txt 2>&1 | tee out", [".: jest a"]],
     ["cat <<EOF\njest no\nEOF\njest yes", [".: jest yes"]],
     ["# jest no\njest yes # jest no", [".: jest yes"]],
+    ["dotenvx run -- npx jest a", [".: jest a"]],
+    ["dotenvx run -f .env.ci -- npx jest a", [".: jest a"]],
+    ["dotenvx run jest a", [".: jest a"]],
     ["npm test", [".: jest pre", ".: vitest"]],
+    ["env-cmd -f .env npm test -- --ci", [".: jest pre", ".: vitest --ci"]],
+    ["env-cmd -f .env jest -- a", [".: jest -- a"]],
+    ["env-cmd -f .env -- jest a", [".: jest a"]],
+    ["env-cmd -f .env.ci jest a", [".: jest a"]],
+    ["env-cmd --file .env.ci jest a", [".: jest a"]],
+    ["env-cmd --file=.env.ci --silent jest a", [".: jest a"]],
+    ["env-cmd -e test -- jest a", [".: jest a"]],
     ["npm t -- x --shard=1/2", [".: jest pre", ".: vitest x"]],
     ["yarn run test:a c", [".: jest a c"]],
     ["npm run all", [".: jest a", ".: jest b"]],
@@ -229,7 +250,26 @@ describe("commands that reach a runner", () => {
     ["pnpm --filter ./packages/two run test extra", ["packages/two: jest two extra"]],
     ["pnpm --filter @x/one exec vitest run", ["packages/one: vitest"]],
     ["yarn workspace @x/one test", ["packages/one: jest one"]],
-    ["yarn workspaces foreach -A run test", ["packages/one: jest one", "packages/two: jest two"]],
+    ["yarn workspaces foreach -A run test", [".: jest pre", ".: vitest", "packages/one: jest one", "packages/two: jest two"]],
+    ["yarn workspaces foreach --all run test", [".: jest pre", ".: vitest", "packages/one: jest one", "packages/two: jest two"]],
+    ["yarn workspaces foreach -Apt run test", [".: jest pre", ".: vitest", "packages/one: jest one", "packages/two: jest two"]],
+    ["yarn workspaces foreach -pA run test", [".: jest pre", ".: vitest", "packages/one: jest one", "packages/two: jest two"]],
+    ["yarn workspaces foreach -tA -j 2 run test", [".: jest pre", ".: vitest", "packages/one: jest one", "packages/two: jest two"]],
+    ["yarn workspaces foreach -W run test", [".: jest pre", ".: vitest", "packages/one: jest one", "packages/two: jest two"]],
+    ["yarn workspaces foreach -Wpt run test", [".: jest pre", ".: vitest", "packages/one: jest one", "packages/two: jest two"]],
+    ["yarn workspaces foreach --worktree run test", [".: jest pre", ".: vitest", "packages/one: jest one", "packages/two: jest two"]],
+    ["yarn workspaces foreach -pt run test", [".: jest pre", ".: vitest", "packages/one: jest one", "packages/two: jest two"]],
+    ["cd packages/one && yarn workspaces foreach -A run test", [".: jest pre", ".: vitest", "packages/one: jest one", "packages/two: jest two"]],
+    ["yarn workspaces foreach -A --no-private run test", ["packages/one: jest one"]],
+    ["yarn workspaces run test", ["packages/one: jest one", "packages/two: jest two"]],
+    ["yarn workspaces foreach -A --include @x/* run test", ["packages/one: jest one", "packages/two: jest two"]],
+    ["yarn workspaces foreach -A --exclude @x/two run test", [".: jest pre", ".: vitest", "packages/one: jest one"]],
+    ["yarn workspaces foreach -A --exclude two run test", [".: jest pre", ".: vitest", "packages/one: jest one", "packages/two: jest two"]],
+    ["yarn workspaces foreach -A --include @x/* --exclude @x/two run test", ["packages/one: jest one"]],
+    ["yarn workspaces foreach -A --include=@x/two run test", ["packages/two: jest two"]],
+    ["yarn workspaces foreach -A --exclude=@x/one run test", [".: jest pre", ".: vitest", "packages/two: jest two"]],
+    ["yarn workspaces foreach -A --include @x/one --include @x/two run test", ["packages/one: jest one", "packages/two: jest two"]],
+    ["yarn workspaces foreach -A --include ./packages/one run test", ["packages/one: jest one"]],
     ["concurrently -k 'jest a' npm:test:b", [".: jest a", ".: jest b"]],
     ["concurrently jest", [".: jest"]],
     ["concurrently -kr npm:test:a npm:test:b", [".: jest a", ".: jest b"]],
@@ -308,6 +348,26 @@ describe("commands that reach a runner", () => {
   });
 });
 
+describe("yarn workspaces foreach without a known Yarn version", () => {
+  // Yarn 3 compares patterns with names only, so `--exclude packages/one` leaves out nothing there.
+  const root = repo({
+    "package.json": { workspaces: ["packages/*"] },
+    "packages/one/package.json": { name: "@x/one", scripts: { test: "jest one" } },
+  });
+  const tracked = trackedFiles(root);
+  const resolver = new Resolver(root, new Packages(root, tracked), [jest], new TrackedFiles(root, tracked));
+
+  it.each([
+    ["--exclude packages/one", 0, 1],
+    ["--include './packages/*'", 0, 1],
+    ["--exclude .", 0, 1],
+    ["--include '@x/*'", 1, 0],
+  ])("%s", (flags, calls, unclear) => {
+    const result = resolver.resolve(`yarn workspaces foreach -A ${flags} run test`, root);
+    expect([result.calls.length, result.unclear.length]).toEqual([calls, unclear]);
+  });
+});
+
 describe("commands that are unclear", () => {
   it.each([
     "npx turbo run test",
@@ -322,6 +382,15 @@ describe("commands that are unclear", () => {
     "cd $DIR && jest",
     "$RUNNER test",
     "npm run missing",
+    "dotenvx run -f .env.ci --",
+    "dotenvx -l debug run -- npm test",
+    "dotenvx $OPTS -- npx jest a",
+    "env-cmd --unknown jest a",
+    "env-cmd -e test production jest a",
+    "env-cmd -e test npm test -- --ci",
+    "env-cmd -e test npm run test -- unit",
+    "env-cmd -e test jest -- --ci",
+    "dotenv -f .env.ci jest a",
     "node --run missing",
     "node --title t --run test",
     "node --disable-warning DEP0040 --run test",
@@ -329,6 +398,16 @@ describe("commands that are unclear", () => {
     "node --unknown-option --run=test",
     "node -- --run test",
     "pnpm --filter '...[origin/main]' test",
+    "yarn workspaces foreach -A --from packages/one run test",
+    "yarn workspaces foreach -A --since main run test",
+    "yarn workspaces foreach -R run test",
+    "yarn workspaces foreach -Rpt run test",
+    "yarn workspaces foreach --recursive run test",
+    "cd packages/one && yarn workspaces foreach -p run test",
+    "cd packages/one && yarn workspaces foreach -W run test",
+    "yarn workspaces foreach -A --include two run test",
+    "yarn workspaces foreach -A --exclude packages/one/ run test",
+    "yarn workspaces foreach -A --include '!@x/one' run test",
     "jest --findRelatedTests a.js",
     "some-test-tool",
     "node indirect.mjs",
@@ -387,6 +466,16 @@ describe("commands that are unclear", () => {
     "su node -c 'npx jest'",
     "./retry.sh npm test",
     "bash retry.sh npm test",
+    "percy exec npx jest a",
+    "percy exec --parallel -c x.yml npx jest a",
+    "percy exec yarn test -- --ci",
+    "bash < branch.sh",
+    "cat branch.sh | bash",
+    "cat plain.sh branch.sh | bash",
+    "bash < $FILE",
+    "git bisect run npx jest a",
+    "git -C . bisect run sh -c 'npm ci && npm test'",
+    "git bisect run ./branch.sh",
   ])("%s", (run) => {
     expect(calls(run)).toEqual([]);
     expect(unclear(run)).toHaveLength(1);
@@ -394,7 +483,17 @@ describe("commands that are unclear", () => {
 });
 
 describe("commands that are unrelated", () => {
-  it.each(["percy exec", "percy upload", "npx turbo run build lint --filter web", "npx playwright install --with-deps", "npx playwright merge-reports --reporter html ./all", "node build.js", "pnpm install", "node reads-tests.mjs", "node spawns-git.mjs", "bash plain.sh", "./deploy.sh", "bash -e deploy.sh", "bash -o posix deploy.sh", "./loop.sh", "./missing.sh", "python tool.py", "python -m pytest tests", "docker rm test-db", "npx tsc", "npx orphan-tests --format github", "echo $(pnpm store path)", "npm run missing --if-present", "npm clean-install", "npm stage publish test.tgz", "bun commented.js", "bun run build.js", "deno publish", "vp lint test", "pnpm --filter ${{ x }} run build", "ls | xargs -I {} rm test/{}", "trap 'rm -rf \"$TMP\"' EXIT", "trap - EXIT", "bash <<X\necho jest\nX", "bash build.sh <<X\njest\nX", "bash -n calls.sh", "source venv/bin/activate", '. "$HOME/.cargo/env"', "source $NVM_DIR/nvm.sh", "source ./env.sh", "source .env.test", "source .env.missing.test", 'source "$GITHUB_ENV"', "source <(kubectl completion bash)", "command -v jest", "command git push", "cd $DIR && ./build.sh", "cd $DIR && ./configure", "find dist -name '*.map' -delete", "find . -name '*.sh' -exec bash -n {} \\;", "find . -name '*.test.js' -exec grep x {} +", "find . -name '*.js' -exec node --check {} \\;", "ls | xargs", "ls | xargs -n1 bash -n", "ls | xargs -I {} sh -c 'mv {} {}.bak'", "ssh host 'npm ci && pm2 restart app'", 'eval "$(ssh-agent -s)"', "retry 3 npm ci", "./retry.sh npm ci", "volta install node", "some-tool --config jest.config.js", "python tool.py --lang jest --out x", "nice -n 19 node build.js", "sudo -u node npm ci"])(
+  it.each([
+    "dotenvx get NODE_ENV",
+    "dotenvx get $KEY",
+    "dotenvx set NODE_ENV test",
+    "dotenvx encrypt",
+  ])("%s", (run) => {
+    expect(calls(run)).toEqual([]);
+    expect(unclear(run)).toEqual([]);
+  });
+
+  it.each(["percy exec", "percy upload", "percy exec npx tsc", "percy exec:start", "percy snapshot ./test", "npx turbo run build lint --filter web", "yarn workspaces foreach -R run build", "npx playwright install --with-deps", "npx playwright merge-reports --reporter html ./all", "node build.js", "pnpm install", "node reads-tests.mjs", "node spawns-git.mjs", "bash plain.sh", "./deploy.sh", "bash -e deploy.sh", "bash -o posix deploy.sh", "./loop.sh", "./missing.sh", "python tool.py", "python -m pytest tests", "docker rm test-db", "npx tsc", "npx orphan-tests --format github", "echo $(pnpm store path)", "npm run missing --if-present", "npm clean-install", "npm stage publish test.tgz", "bun commented.js", "bun run build.js", "deno publish", "vp lint test", "pnpm --filter ${{ x }} run build", "ls | xargs -I {} rm test/{}", "trap 'rm -rf \"$TMP\"' EXIT", "trap - EXIT", "bash <<X\necho jest\nX", "bash build.sh <<X\njest\nX", "bash -n calls.sh", "bash -n < calls.sh", "bash < plain.sh", "bash plain.sh < calls.sh", "cat calls.sh", "cat calls.sh; bash", "cat calls.sh | grep x", "cat plain.sh deploy.sh | bash", "bash < /dev/null", "while read x; do echo $x; done < calls.sh", "curl -fsSL https://example.com/install.sh | bash", "git bisect start", "git bisect run npx tsc", "source venv/bin/activate", '. "$HOME/.cargo/env"', "source $NVM_DIR/nvm.sh", "source ./env.sh", "source .env.test", "source .env.missing.test", 'source "$GITHUB_ENV"', "source <(kubectl completion bash)", "command -v jest", "command git push", "cd $DIR && ./build.sh", "cd $DIR && ./configure", "find dist -name '*.map' -delete", "find . -name '*.sh' -exec bash -n {} \\;", "find . -name '*.test.js' -exec grep x {} +", "find . -name '*.js' -exec node --check {} \\;", "ls | xargs", "ls | xargs -n1 bash -n", "ls | xargs -I {} sh -c 'mv {} {}.bak'", "ssh host 'npm ci && pm2 restart app'", 'eval "$(ssh-agent -s)"', "retry 3 npm ci", "./retry.sh npm ci", "volta install node", "some-tool --config jest.config.js", "python tool.py --lang jest --out x", "nice -n 19 node build.js", "sudo -u node npm ci"])(
     "%s",
     (run) => {
       expect(calls(run)).toEqual([]);
