@@ -210,12 +210,25 @@ export class Resolver {
         while (rest[0]?.startsWith("-")) if ((name === "nice" ? /^(-n|--adjustment)$/ : /^(-[ug]|--user|--group)$/).test(rest.shift()!)) rest.shift();
         return rest.length ? next(rest) : void out.unrelated.add(full);
       }
+      case "c8":
+      case "nyc": {
+        // Options such as `--reporter lcov` have a value, which is not the command.
+        const valueOption = name === "c8"
+          ? /^(-[rtoxnec]|--(reporter|temp-directory|reports?-dir|exclude|include|extension|src|config|lines|functions|branches|statements|watermarks|resolve|wrapper-length))$/
+          : /^(-[rtxnei]|--(reporter|temp-dir|report-dir|exclude|include|extension|require|cache-dir|cwd|lines|functions|branches|statements|watermarks|nycrc-path|ignore-class-methods|parser-plugins))$/;
+        const rest = [...args];
+        while (rest[0]?.startsWith("-")) {
+          const flag = rest.shift()!;
+          if (flag === "--") break;
+          // A switch can be followed by `true` or `false`.
+          if (valueOption.test(flag) || (!flag.includes("=") && /^(true|false)$/.test(rest[0] ?? ""))) rest.shift();
+        }
+        return rest.length ? next(rest) : void out.unrelated.add(full);
+      }
       case "exec":
       case "nohup":
       case "xvfb-run":
       case "time":
-      case "c8":
-      case "nyc":
       case "stdbuf":
       case "setsid":
       case "caffeinate":
