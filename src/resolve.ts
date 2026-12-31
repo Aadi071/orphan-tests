@@ -81,6 +81,10 @@ const CMDLET_STARTS_PROGRAMS = /^(Start-Process|Start-Job|Invoke-Expression|Invo
 const XARGS_VALUE = /^(-[0oprtx]*[adEILnPsJRS]|--(arg-file|delimiter|max-args|max-procs|max-chars|process-slot-var))$/;
 const CONCURRENTLY_VALUE = words("-n --names -c --prefix-colors -p --prefix -l --prefix-length -t --timestamp-format -m --max-processes -s --success --hide --show --default-input-target -ks --kill-signal --kill-timeout --restart-tries --restart-delay");
 const CONCURRENTLY_SWITCH = words("-k --kill-others --kill-others-on-fail -r --raw -g --group -i --handle-input --no-color --timings --pad-prefix");
+const VOLTA_VALUE = words("--node --npm --pnpm --yarn --env");
+const VOLTA_SWITCH = words("--bundled-npm --no-pnpm --no-yarn --verbose --very-verbose --quiet");
+const FNM_VALUE = words("--using --node-dist-mirror --fnm-dir --log-level --arch --version-file-strategy");
+const FNM_SWITCH = words("--corepack-enabled --resolve-engines=true --resolve-engines=false");
 /** Programs that often come after a wrapper, as in `retry 3 npx jest`. */
 const WRAPPED = /^(npx|npm|pnpm|pnpx|yarn|bun|bunx|node)$/;
 const WRAPPED_RUNNER = /^(vitest|jest|mocha|playwright)$/;
@@ -282,6 +286,32 @@ export class Resolver {
         const change: Partial<State> = folder === undefined ? {} : isUnresolved(folder) ? { cwdUnknown: true } : { cwd: path.resolve(state.cwd, folder) };
         if (shellText !== undefined) return this.items(parseShell(shellText), { ...state, ...change }, stack, out);
         return split >= 0 ? next(args.slice(split + 1), change) : unclear("mise exec needs -- before the command");
+      }
+      case "volta":
+      case "fnm": {
+        const rest = [...args];
+        const values = name === "volta" ? VOLTA_VALUE : FNM_VALUE;
+        const switches = name === "volta" ? VOLTA_SWITCH : FNM_SWITCH;
+        const env: string[] = [];
+        /** Take the options from the front, and return the first one that is unknown or has no value. */
+        const badOption = (): string | undefined => {
+          while (rest[0]?.startsWith("-")) {
+            const word = rest.shift()!;
+            if (word === "--") return;
+            const [key, inline] = word.split(/=(.*)/s) as [string, string | undefined];
+            if (switches.has(word)) continue;
+            const value = values.has(key) ? inline ?? rest.shift() : undefined;
+            if (!value || value.startsWith("-")) return word;
+            if (name === "volta" && key === "--env") env.push(value);
+          }
+        };
+        const verb = name === "volta" ? "run" : "exec";
+        const early = badOption();
+        if (early) return this.wrapsTests(rest, state, stack) ? unclear(`${name} option ${showWord(early)} is not supported`) : void out.unrelated.add(full);
+        if (rest.shift() !== verb) return void out.unrelated.add(full);
+        const late = badOption();
+        if (late) return unclear(`${name} ${verb} option ${showWord(late)} is not supported or has no value`);
+        return rest.length ? next([...env, ...rest]) : unclear(`${name} ${verb} has no command to run`);
       }
       case "dotenv": {
         const split = args.indexOf("--");
