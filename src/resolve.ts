@@ -659,9 +659,17 @@ export class Resolver {
       if (mode === "focus" || mode === "info" || mode === "list") return void out.unrelated.add(full);
       while (args[0]?.startsWith("-")) {
         const flag = args.shift()!;
+        const [key, inline] = flag.split(/=(.*)/s) as [string, string | undefined];
         if (mode === "foreach" && /^(-[a-zA-Z]*A[a-zA-Z]*|--all)$/.test(flag)) includeRoot = true;
-        if (/^(--include|--exclude|--from|--since)/.test(flag)) return unclear(`yarn workspaces ${flag} is not supported`);
-        if (/^(-j|--jobs)$/.test(flag)) args.shift();
+        if (/^(--from|--since)$/.test(key)) return unclear(`yarn workspaces ${key} is not supported`);
+        if (/^(--include|--exclude)$/.test(key)) {
+          const pattern = inline ?? args.shift() ?? "";
+          // Yarn compares these with the exact folder, so they do not mean the same as a pnpm filter.
+          if (/^!|\/$/.test(pattern)) return unclear(`yarn workspaces ${key} ${showWord(pattern)} is not supported`);
+          filters.push(key === "--exclude" ? `!${pattern}` : pattern);
+        } else if (/^(-j|--jobs)$/.test(key)) {
+          if (inline === undefined) args.shift();
+        }
       }
       recursive = true;
       verb = args.shift();
@@ -697,7 +705,7 @@ export class Resolver {
 
     let targets: (Package | undefined)[] = [this.packages.nearest(cwd)];
     if (filters.length || recursive) {
-      const picked = this.select(cwd, filters, includeRoot, pm === "pnpm");
+      const picked = this.select(cwd, filters, includeRoot, pm === "pnpm", pm !== "yarn");
       if (typeof picked === "string") return unclear(picked);
       targets = picked;
       ifPresent ||= recursive || pm === "pnpm";
@@ -740,6 +748,7 @@ export class Resolver {
     filters: string[],
     includeRoot: boolean,
     strictWorkspaceLinks = false,
+    allowBareNameFallback = true,
   ): Package[] | string {
     const root = this.packages.workspaceRoot(cwd);
     if (!root) return "no workspaces were found for this command";
@@ -754,7 +763,9 @@ export class Resolver {
       const match = picomatch(folder.replace(/^\.\//, "").replace(/\/$/, ""));
       const byPath = [root, ...members].filter((pkg) => match(relativeTo(cwd, pkg.dir)) || match(relativeTo(root.dir, pkg.dir)));
       const byName = [root, ...members].filter((pkg) => pkg.name === target || picomatch.isMatch(pkg.name, target));
-      const bareName = members.filter((pkg) => pkg.name.split("/")[1] === target);
+      const bareName = allowBareNameFallback
+        ? members.filter((pkg) => pkg.name.split("/")[1] === target)
+        : [];
       const selected = byName.length ? byName : byPath.length ? byPath : bareName;
       if (!selected.length || (!before && !after)) return selected;
 
