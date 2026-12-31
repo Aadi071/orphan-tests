@@ -659,7 +659,7 @@ export class Resolver {
       if (mode === "focus" || mode === "info" || mode === "list") return void out.unrelated.add(full);
       while (args[0]?.startsWith("-")) {
         const flag = args.shift()!;
-        if (mode === "foreach" && (flag === "-A" || flag === "--all")) includeRoot = true;
+        if (mode === "foreach" && /^(-[a-zA-Z]*A[a-zA-Z]*|--all)$/.test(flag)) includeRoot = true;
         if (/^(--include|--exclude|--from|--since)/.test(flag)) return unclear(`yarn workspaces ${flag} is not supported`);
         if (/^(-j|--jobs)$/.test(flag)) args.shift();
       }
