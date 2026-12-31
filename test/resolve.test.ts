@@ -178,6 +178,12 @@ describe("commands that reach a runner", () => {
     ["percy exec -- npx playwright test", [".: playwright"]],
     ["percy exec -- npx jest a", [".: jest a"]],
     ["percy exec --parallel -- npm run test:a -- --ci", [".: jest a --ci"]],
+    ["mise exec node@22 -- npx jest a", [".: jest a"]],
+    ["mise x -- npx jest a", [".: jest a"]],
+    ["mise exec -C packages/one -- jest", ["packages/one: jest"]],
+    ["mise --cd=packages/one x node@22 -- npm test", ["packages/one: jest one"]],
+    ["mise -q -E ci exec -- npm run test:a -- --ci", [".: jest a --ci"]],
+    ["mise exec node@22 -c 'npx jest a'", [".: jest a"]],
     ["CI=1 jest 'a b'", [".: jest a b"]],
     ["bash -c 'cd packages/one && jest'", ["packages/one: jest"]],
     ["bash calls.sh", [".: jest"]],
@@ -478,6 +484,11 @@ describe("commands that are unclear", () => {
     "su node -c 'npx jest'",
     "./retry.sh npm test",
     "bash retry.sh npm test",
+    "mise run test",
+    "mise exec node@22",
+    "mise exec -C $DIR -- npx jest",
+    "mise -qC packages/one exec -- npx jest",
+    "mise test",
     "percy exec npx jest a",
     "percy exec --parallel -c x.yml npx jest a",
     "percy exec yarn test -- --ci",
@@ -505,7 +516,7 @@ describe("commands that are unrelated", () => {
     expect(unclear(run)).toEqual([]);
   });
 
-  it.each(["percy exec", "percy upload", "percy exec npx tsc", "percy exec:start", "percy snapshot ./test", "npx turbo run build lint --filter web", "yarn workspaces foreach -R run build", "npx playwright install --with-deps", "npx playwright merge-reports --reporter html ./all", "node build.js", "pnpm install", "node reads-tests.mjs", "node spawns-git.mjs", "bash plain.sh", "./deploy.sh", "bash -e deploy.sh", "bash -o posix deploy.sh", "./loop.sh", "./missing.sh", "python tool.py", "python -m pytest tests", "docker rm test-db", "npx tsc", "npx orphan-tests --format github", "echo $(pnpm store path)", "npm run missing --if-present", "npm clean-install", "npm stage publish test.tgz", "bun commented.js", "bun run build.js", "deno publish", "vp lint test", "pnpm --filter ${{ x }} run build", "ls | xargs -I {} rm test/{}", "trap 'rm -rf \"$TMP\"' EXIT", "trap - EXIT", "bash <<X\necho jest\nX", "bash build.sh <<X\njest\nX", "bash -n calls.sh", "bash -n < calls.sh", "bash < plain.sh", "bash plain.sh < calls.sh", "cat calls.sh", "cat calls.sh; bash", "cat calls.sh | grep x", "cat plain.sh deploy.sh | bash", "bash < /dev/null", "while read x; do echo $x; done < calls.sh", "curl -fsSL https://example.com/install.sh | bash", "git bisect start", "git bisect run npx tsc", "source venv/bin/activate", '. "$HOME/.cargo/env"', "source $NVM_DIR/nvm.sh", "source ./env.sh", "source .env.test", "source .env.missing.test", 'source "$GITHUB_ENV"', "source <(kubectl completion bash)", "command -v jest", "command git push", "cd $DIR && ./build.sh", "cd $DIR && ./configure", "find dist -name '*.map' -delete", "find . -name '*.sh' -exec bash -n {} \\;", "find . -name '*.test.js' -exec grep x {} +", "find . -name '*.js' -exec node --check {} \\;", "ls | xargs", "ls | xargs -n1 bash -n", "ls | xargs -I {} sh -c 'mv {} {}.bak'", "ssh host 'npm ci && pm2 restart app'", 'eval "$(ssh-agent -s)"', "retry 3 npm ci", "./retry.sh npm ci", "volta install node", "some-tool --config jest.config.js", "python tool.py --lang jest --out x", "nice -n 19 node build.js", "sudo -u node npm ci"])(
+  it.each(["mise install", "mise install node@22", "mise exec -- npx tsc", "percy exec", "percy upload", "percy exec npx tsc", "percy exec:start", "percy snapshot ./test", "npx turbo run build lint --filter web", "yarn workspaces foreach -R run build", "npx playwright install --with-deps", "npx playwright merge-reports --reporter html ./all", "node build.js", "pnpm install", "node reads-tests.mjs", "node spawns-git.mjs", "bash plain.sh", "./deploy.sh", "bash -e deploy.sh", "bash -o posix deploy.sh", "./loop.sh", "./missing.sh", "python tool.py", "python -m pytest tests", "docker rm test-db", "npx tsc", "npx orphan-tests --format github", "echo $(pnpm store path)", "npm run missing --if-present", "npm clean-install", "npm stage publish test.tgz", "bun commented.js", "bun run build.js", "deno publish", "vp lint test", "pnpm --filter ${{ x }} run build", "ls | xargs -I {} rm test/{}", "trap 'rm -rf \"$TMP\"' EXIT", "trap - EXIT", "bash <<X\necho jest\nX", "bash build.sh <<X\njest\nX", "bash -n calls.sh", "bash -n < calls.sh", "bash < plain.sh", "bash plain.sh < calls.sh", "cat calls.sh", "cat calls.sh; bash", "cat calls.sh | grep x", "cat plain.sh deploy.sh | bash", "bash < /dev/null", "while read x; do echo $x; done < calls.sh", "curl -fsSL https://example.com/install.sh | bash", "git bisect start", "git bisect run npx tsc", "source venv/bin/activate", '. "$HOME/.cargo/env"', "source $NVM_DIR/nvm.sh", "source ./env.sh", "source .env.test", "source .env.missing.test", 'source "$GITHUB_ENV"', "source <(kubectl completion bash)", "command -v jest", "command git push", "cd $DIR && ./build.sh", "cd $DIR && ./configure", "find dist -name '*.map' -delete", "find . -name '*.sh' -exec bash -n {} \\;", "find . -name '*.test.js' -exec grep x {} +", "find . -name '*.js' -exec node --check {} \\;", "ls | xargs", "ls | xargs -n1 bash -n", "ls | xargs -I {} sh -c 'mv {} {}.bak'", "ssh host 'npm ci && pm2 restart app'", 'eval "$(ssh-agent -s)"', "retry 3 npm ci", "./retry.sh npm ci", "volta install node", "some-tool --config jest.config.js", "python tool.py --lang jest --out x", "nice -n 19 node build.js", "sudo -u node npm ci"])(
     "%s",
     (run) => {
       expect(calls(run)).toEqual([]);

@@ -263,6 +263,26 @@ export class Resolver {
         if (starts) return unclear("could not tell where the wrapped command starts");
         return split >= 0 ? next(args.slice(split + 1)) : void out.unrelated.add(full);
       }
+      case "mise": {
+        const split = args.indexOf("--");
+        const options = split < 0 ? args : args.slice(0, split);
+        let command: string | undefined;
+        let shellText: string | undefined;
+        let folder: string | undefined;
+        for (let i = 0; i < options.length; i++) {
+          const word = options[i]!;
+          const [key, inline] = word.split(/=(.*)/s) as [string, string | undefined];
+          if (/^(-C|--cd)$/.test(key)) folder = inline ?? options[++i];
+          else if (command && /^(-c|--command)$/.test(key)) shellText = inline ?? options[++i];
+          else if (/^(-E|--env|-j|--jobs)$/.test(key)) i += inline === undefined ? 1 : 0;
+          else if (/^-\w*[Cc]/.test(word)) return unclear(`mise option ${showWord(word)} is not supported`);
+          else if (!word.startsWith("-")) command ??= word;
+        }
+        if (command !== "exec" && command !== "x") break;
+        const change: Partial<State> = folder === undefined ? {} : isUnresolved(folder) ? { cwdUnknown: true } : { cwd: path.resolve(state.cwd, folder) };
+        if (shellText !== undefined) return this.items(parseShell(shellText), { ...state, ...change }, stack, out);
+        return split >= 0 ? next(args.slice(split + 1), change) : unclear("mise exec needs -- before the command");
+      }
       case "dotenv": {
         const split = args.indexOf("--");
         return split >= 0 ? next(args.slice(split + 1)) : unclear("could not tell where the wrapped command starts");
