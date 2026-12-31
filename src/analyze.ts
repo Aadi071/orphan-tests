@@ -11,6 +11,7 @@ import { Packages, type Package } from "./packages.js";
 import { pathKey, relative } from "./paths.js";
 import { Resolver, scriptId, type Resolved } from "./resolve.js";
 import { jest } from "./runners/jest.js";
+import { mocha } from "./runners/mocha.js";
 import { nodeTest } from "./runners/node.js";
 import { playwright } from "./runners/playwright.js";
 import { vitest } from "./runners/vitest.js";
@@ -64,7 +65,7 @@ export async function analyze(options: Options): Promise<Report> {
 
   const tracked = trackedFiles(root);
   const index = new TrackedFiles(root, tracked);
-  const runners = [...plugins.flatMap((plugin) => plugin.runners ?? []), vitest, jest, playwright, nodeTest(root, index)];
+  const runners = [...plugins.flatMap((plugin) => plugin.runners ?? []), vitest, jest, mocha, playwright, nodeTest(root, index)];
   const packages = new Packages(root, tracked);
   const resolver = new Resolver(root, packages, runners, index);
   const warnings: string[] = [];
