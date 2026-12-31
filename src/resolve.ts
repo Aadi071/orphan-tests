@@ -242,6 +242,14 @@ export class Resolver {
         const split = args.indexOf("--");
         return split >= 0 ? next(args.slice(split + 1)) : void out.unrelated.add(full);
       }
+      case "percy": {
+        const split = args.indexOf("--");
+        const before = (split < 0 ? args : args.slice(0, split)).slice(1).map(textWord);
+        // In `percy exec yarn test -- --ci` the `--` belongs to the wrapped command.
+        const starts = args[0] === "exec" && before.some((_, i) => this.mayStartTests([{ type: "command", words: before.slice(i) }], state, stack));
+        if (starts) return unclear("could not tell where the wrapped command starts");
+        return split >= 0 ? next(args.slice(split + 1)) : void out.unrelated.add(full);
+      }
       case "dotenv": {
         const split = args.indexOf("--");
         return split >= 0 ? next(args.slice(split + 1)) : unclear("could not tell where the wrapped command starts");
