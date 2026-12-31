@@ -490,35 +490,41 @@ export class Resolver {
           }
         }
         for (const inner of commands) {
-          const short = /^(npm|pnpm|yarn|bun):(\S+)$/.exec(inner);
-          const pattern = short?.[2];
-          if (short && pattern?.includes("*")) {
-            const pkg = this.packages.at(state.cwd);
-            if (state.cwdUnknown || !pkg) {
-              unclear("concurrently wildcard needs a package.json in the command folder");
-              continue;
-            }
-            const parts = /^([\w.:/-]*)\*([\w.:/-]*)(?:\(!([\w:/-]+)\))?$/.exec(pattern);
-            if (!parts) {
-              unclear(`concurrently wildcard ${pattern} is not supported`);
-              continue;
-            }
-            const [, prefix = "", suffix = "", exclusion] = parts;
-            const found = Object.keys(pkg.scripts).filter((script) =>
-              script.startsWith(prefix) && script.endsWith(suffix) &&
-              script.length >= prefix.length + suffix.length && !(exclusion && script.includes(exclusion))
-            );
-            if (!found.length) unclear(`no scripts match concurrently wildcard ${pattern}`);
-            for (const script of found) {
-              if (/^[\w.:/-]+$/.test(script) && !script.startsWith("-")) {
-                next([short[1]!, "run", script]);
-              } else {
-                unclear(`concurrently wildcard matched unsupported script name ${script}`);
-              }
-            }
+          const text = inner
+            .replace(/^(["'])((?:(?!\1).)+)\1$/s, "$2")
+            .replace(/^(npm|pnpm|yarn|bun):(?=\S)/, "$1 run ")
+            .replace(/^node:(?=\S)/, "node --run ")
+            .replace(/^deno:(?=\S)/, "deno task ");
+          // The same search as in concurrently, which also finds `npm run test:*` when it is written out.
+          const [whole, command = "", pattern = "", extra = ""] = /((?:npm|yarn|pnpm|bun) run|node --run|deno task) (\S+)([^&]*)/.exec(text) ?? [];
+          if (!pattern.includes("*")) {
+            this.items(parseShell(text), state, stack, out);
             continue;
           }
-          this.items(parseShell(short ? `${short[1]} run ${short[2]}` : inner), state, stack, out);
+          const pkg = this.packages.at(state.cwd);
+          if (state.cwdUnknown || !pkg) {
+            unclear("concurrently wildcard needs a package.json in the command folder");
+            continue;
+          }
+          const parts = /^([\w.:/-]*)\*([\w.:/-]*)(?:\(!([\w:/-]+)\))?$/.exec(pattern);
+          // concurrently leaves out what comes before the script or after `&`.
+          if (!parts || whole !== text || command === "deno task") {
+            unclear(`concurrently wildcard ${showWord(text)} is not supported`);
+            continue;
+          }
+          const [, prefix = "", suffix = "", exclusion] = parts;
+          const found = Object.keys(pkg.scripts).filter((script) =>
+            script.startsWith(prefix) && script.endsWith(suffix) &&
+            script.length >= prefix.length + suffix.length && !(exclusion && script.includes(exclusion))
+          );
+          if (!found.length) unclear(`no scripts match concurrently wildcard ${pattern}`);
+          for (const script of found) {
+            if (/^[\w.:/-]+$/.test(script) && !script.startsWith("-")) {
+              this.items(parseShell(`${command} ${script}${extra}`), state, stack, out);
+            } else {
+              unclear(`concurrently wildcard matched unsupported script name ${script}`);
+            }
+          }
         }
         return;
       }
