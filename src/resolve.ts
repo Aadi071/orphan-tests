@@ -492,7 +492,7 @@ export class Resolver {
         for (const inner of commands) {
           const short = /^(npm|pnpm|yarn|bun):(\S+)$/.exec(inner);
           const pattern = short?.[2];
-          if (pattern?.includes("*")) {
+          if (short && pattern?.includes("*")) {
             const pkg = this.packages.at(state.cwd);
             if (state.cwdUnknown || !pkg) {
               unclear("concurrently wildcard needs a package.json in the command folder");
