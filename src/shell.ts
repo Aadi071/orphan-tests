@@ -35,6 +35,9 @@ export function parseShell(source: string): ShellItem[] {
   let word: Word | undefined;
   /** Heredocs whose text starts on the next line. `from` is where the commands of this line start. */
   let heredocs: { end: string; from: number }[] = [];
+  /** The file after `<`, and the files that `cat` passes on through a pipe. */
+  let input: Word | undefined;
+  let piped: Word[] = [];
   /** Commands inside `$(...)`, which run before the command around them. */
   let nested: ShellItem[] = [];
   let depth = 0;
@@ -76,7 +79,7 @@ export function parseShell(source: string): ShellItem[] {
   const unreadable = (rest: string): void => {
     nested.push({ type: "command", words: [[{ unknown: rest.slice(0, 80) }]] });
   };
-  const endCommand = (): void => {
+  const endCommand = (pipe = false): void => {
     endWord();
     while (words[0] && KEYWORDS.has(literal(words[0]) ?? "")) words.shift();
     const first = words[0] && literal(words[0]);
@@ -87,9 +90,13 @@ export function parseShell(source: string): ShellItem[] {
       words = [];
     }
     if (words.length && !CLOSERS.has(first ?? "") && first !== "for" && first !== "case") {
-      items.push({ type: "command", words });
+      const files = input ? [input] : piped;
+      items.push(...withInput(words, files).map((line): ShellItem => ({ type: "command", words: line })));
+      const named = words.slice(1).filter((w) => !literal(w)?.startsWith("-"));
+      piped = pipe && first === "cat" ? (named.length ? named : files) : [];
     }
     words = [];
+    input = undefined;
   };
 
   const readDollar = (quoted: boolean): void => {
@@ -218,10 +225,13 @@ export function parseShell(source: string): ShellItem[] {
           i += tag[0].length;
         }
       } else if (!/&\d?-?\s*$/.test(operator) || operator.startsWith("&")) {
-        i = skipTarget(text, i);
+        const stop = skipTarget(text, i);
+        const target = operator.trim() === "<" ? parseShell(text.slice(i, stop)).at(-1) : undefined;
+        if (target?.type === "command") input = target.words[0];
+        i = stop;
       }
     } else if (c === ";" || c === "|" || c === "&") {
-      endCommand();
+      endCommand(c === "|" && next !== "|");
       if (cases > 0 && text.startsWith(";;", i)) {
         inPattern = true;
         i++;
@@ -282,15 +292,32 @@ export function parseShell(source: string): ShellItem[] {
   return items;
 }
 
+/** Where the options of a shell start when it reads its commands from its input, or -1. */
+function shellOptions(words: Word[]): number {
+  const line = words.map((word) => literal(word) ?? "");
+  const at = line.findIndex((word) => /^(.*\/)?(ba|z)?sh$/.test(word));
+  const rest = line.slice(at + 1);
+  return at >= 0 && (rest.includes("-s") || rest.every((word) => /^-(?!\w*c$)|^pipefail$/.test(word))) ? at + 1 : -1;
+}
+
+/** `bash < x.sh` and `cat x.sh | bash` run the file, the same as `bash x.sh`. */
+function withInput(words: Word[], files: Word[]): Word[][] {
+  const start = shellOptions(words);
+  if (start < 0 || !files.length) return [words];
+  const flag = words.findIndex((word, i) => i >= start && literal(word) === "-s");
+  const at = flag < 0 ? words.length : flag;
+  // Several files run as one script. `-s` keeps them from being followed one by one.
+  const several: Word[] = files.length > 1 ? [[{ text: "-s" }]] : [];
+  return files.map((file) => [...words.slice(0, at), ...several, file, ...words.slice(at + 1)]);
+}
+
 /** A shell that reads its commands from a heredoc runs them, the same as with `-c`. */
 function feedShell(items: ShellItem[], body: string): void {
   for (const item of items) {
     if (item.type !== "command") continue;
-    const line = item.words.map((word) => literal(word) ?? "");
-    const at = line.findIndex((word) => /^(.*\/)?(ba|z)?sh$/.test(word));
-    const rest = line.slice(at + 1);
-    if (at < 0 || !(rest.includes("-s") || rest.every((word) => /^-(?!\w*c$)|^pipefail$/.test(word)))) continue;
-    item.words.splice(at + 1, 0, [{ text: "-c" }], [{ text: body }]);
+    const start = shellOptions(item.words);
+    if (start < 0) continue;
+    item.words.splice(start, 0, [{ text: "-c" }], [{ text: body }]);
     return;
   }
 }

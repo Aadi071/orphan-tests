@@ -34,17 +34,23 @@ To keep the version fixed, add it to your project with `npm install --save-dev o
 | Option | Meaning |
 |---|---|
 | `[folder]` | Any folder in the repo. Default: the current one |
-| `-f, --format` | `text`, `json` or `github` (pull request annotations) |
+| `-f, --format` | `text`, `json`, `github` (pull request annotations) or `markdown` (job summary) |
 | `-c, --config` | Config file, relative to the repo root |
 | `--verbose` | Also show the commands found, and what was assumed |
 
-JSON output follows [`schema/report.schema.json`](schema/report.schema.json).
+JSON output follows [`schema/report.schema.json`](schema/report.schema.json). Markdown output starts with the totals, then groups files by status and reason; it can be appended to `GITHUB_STEP_SUMMARY`.
 
 ### In GitHub Actions
 
 ```yaml
 - run: npm ci
 - run: npx orphan-tests --format github
+```
+
+To write a Markdown report to the job summary instead, use:
+
+```yaml
+- run: npx orphan-tests --format markdown >> "$GITHUB_STEP_SUMMARY"
 ```
 
 ## What the results mean
@@ -83,7 +89,7 @@ Optional file `orphan-tests.config.json` in the repo root:
 ## What it understands
 
 - **Test candidates:** files with names such as `cart.test.js`, `cart.spec.ts`, `cart_test.js` and `cart-test.ts`, or files in `__tests__/`, that contain test calls.
-- **Runners:** Vitest 2.1 or newer (including [Vite+ `vp test`](https://viteplus.dev/guide/test)), Jest, Playwright 1.30 or newer, and Node's own `node --test`.
+- **Runners:** Vitest 2.1 or newer (including [Vite+ `vp test`](https://viteplus.dev/guide/test)), Jest, Mocha 10 or newer, Playwright 1.30 or newer, and Node's own `node --test`.
 - **Shells:** bash and PowerShell steps, including arrays, functions and nested commands.
 - **File patterns:** in bash, an unquoted `tests/**/*.test.js` reaches only one folder deep. Files missed this way are reported.
 - **CI:** GitHub Actions, including matrix values, local reusable workflows and local composite actions.
@@ -94,7 +100,7 @@ Nx, Cypress, `make` and scripts the tool cannot follow lead to `unconfirmed`, ne
 
 ## Limits
 
-- Vitest, Jest and Playwright are asked for their own file lists. Playwright starts no browser, web server or global setup for this. Node cannot list its tests without running them, so for `node --test` its documented patterns are matched against the files in Git.
+- Vitest, Jest, Mocha and Playwright are asked for their own file lists. Mocha uses its own `loadOptions` and `collectFiles` so no test body runs. Playwright starts no browser, web server or global setup for this. Node cannot list its tests without running them, so for `node --test` its documented patterns are matched against the files in Git.
 - Local `.sh` files are read without executing them. Plain commands such as `cd web && npm test` are followed. A script with functions, `if`, `case`, variables such as `$1` or `globstar` is not followed.
 - Scripts that are not followed are read together with the files they use. If they could start a test runner, they are reported as unclear.
 - A test command behind something the tool cannot follow exactly, such as `find -exec`, `xargs`, `ssh` or an unknown wrapper like `retry npx jest`, is reported as unclear.

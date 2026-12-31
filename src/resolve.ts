@@ -4,9 +4,10 @@ import type { TrackedFiles } from "./files.js";
 import type { Package, Packages } from "./packages.js";
 import { toPosix } from "./paths.js";
 import { parsePowerShell } from "./powershell.js";
+import { nodeRunIndex } from "./runners/node.js";
 import { mentionsRunner, Scripts, TEST_FILE } from "./scripts.js";
 import { evaluate, isShellGlob, isUnresolved, markExpressions, parseShell, showWord, textWord, withoutGlobMarks, type ShellItem, type Word } from "./shell.js";
-import { Turbo } from "./turbo.js";
+import { Turbo, ambiguousWorkspaceLinks, workspaceLinks } from "./turbo.js";
 import type { RunnerCall, RunnerPlugin } from "./types.js";
 
 export interface Resolved {
@@ -78,9 +79,11 @@ const CMDLET = /^[A-Z][A-Za-z]*-[A-Z]\w+$/;
 const CMDLET_STARTS_PROGRAMS = /^(Start-Process|Start-Job|Invoke-Expression|Invoke-Command)$/;
 /** Options of `xargs` whose value is the next word. */
 const XARGS_VALUE = /^(-[0oprtx]*[adEILnPsJRS]|--(arg-file|delimiter|max-args|max-procs|max-chars|process-slot-var))$/;
+const CONCURRENTLY_VALUE = words("-n --names -c --prefix-colors -p --prefix -l --prefix-length -t --timestamp-format -m --max-processes -s --success --hide --show --default-input-target -ks --kill-signal --kill-timeout --restart-tries --restart-delay");
+const CONCURRENTLY_SWITCH = words("-k --kill-others --kill-others-on-fail -r --raw -g --group -i --handle-input --no-color --timings --pad-prefix");
 /** Programs that often come after a wrapper, as in `retry 3 npx jest`. */
 const WRAPPED = /^(npx|npm|pnpm|pnpx|yarn|bun|bunx|node)$/;
-const WRAPPED_RUNNER = /^(vitest|jest|playwright)$/;
+const WRAPPED_RUNNER = /^(vitest|jest|mocha|playwright)$/;
 const TEST_ARGUMENT = /^(run-?)?(unit-?|e2e-?|integration-?)?tests?([:_-].*)?$/i;
 
 export class Resolver {
@@ -209,17 +212,16 @@ export class Resolver {
       }
       case "c8":
       case "nyc": {
-        // Coverage options such as `--reporter lcov` carry a value that is not the command;
-        // boolean options such as `--all` must not swallow it. Unknown options are treated as
-        // boolean, so a value we do not know about is reported unclear rather than followed.
-        const rest = [...args];
+        // Options such as `--reporter lcov` have a value, which is not the command.
         const valueOption = name === "c8"
-          ? /^(-r|--reporter|-t|--temp-directory|--reports-dir|--exclude|--include|-e|--extension|--src|-c|--config|--lines|--functions|--branches|--statements|--watermarks)$/
-          : /^(-r|--reporter|-t|--temp-dir|--report-dir|-x|--exclude|-n|--include|-e|--extension|-i|--require|--cache-dir|--cwd|--lines|--functions|--branches|--statements|--watermarks)$/;
+          ? /^(-[rtoxnec]|--(reporter|temp-directory|reports?-dir|exclude|include|extension|src|config|lines|functions|branches|statements|watermarks|resolve|wrapper-length))$/
+          : /^(-[rtxnei]|--(reporter|temp-dir|report-dir|exclude|include|extension|require|cache-dir|cwd|lines|functions|branches|statements|watermarks|nycrc-path|ignore-class-methods|parser-plugins))$/;
+        const rest = [...args];
         while (rest[0]?.startsWith("-")) {
           const flag = rest.shift()!;
           if (flag === "--") break;
-          if (valueOption.test(flag)) rest.shift();
+          // A switch can be followed by `true` or `false`.
+          if (valueOption.test(flag) || (!flag.includes("=") && /^(true|false)$/.test(rest[0] ?? ""))) rest.shift();
         }
         return rest.length ? next(rest) : void out.unrelated.add(full);
       }
@@ -227,12 +229,20 @@ export class Resolver {
       case "nohup":
       case "xvfb-run":
       case "time":
-      case "dotenvx":
       case "stdbuf":
       case "setsid":
       case "caffeinate":
       case "call":
-        return next(dropFlags(args).filter((word, i) => !(name === "dotenvx" && i === 0 && word === "run")));
+        return next(dropFlags(args));
+      case "dotenvx": {
+        const [command, ...rest] = dropFlags(args);
+        if (!args.includes("run") && !isUnresolved(command ?? "")) return void out.unrelated.add(full);
+        if (command !== "run") return unclear("expected dotenvx run");
+        if (rest[0] && !rest[0].startsWith("-")) return next(rest);
+        const split = rest.indexOf("--");
+        if (split < 0 || !rest[split + 1]) return unclear("expected a command after dotenvx run --");
+        return next(rest.slice(split + 1));
+      }
       case "timeout": {
         const rest = [...args];
         while (rest[0]?.startsWith("-")) if (/^(-k|-s|--kill-after|--signal)$/.test(rest.shift()!)) rest.shift();
@@ -245,10 +255,64 @@ export class Resolver {
         const split = args.indexOf("--");
         return split >= 0 ? next(args.slice(split + 1)) : void out.unrelated.add(full);
       }
-      case "dotenv":
-      case "env-cmd": {
+      case "dotenv": {
         const split = args.indexOf("--");
         return split >= 0 ? next(args.slice(split + 1)) : unclear("could not tell where the wrapped command starts");
+      }
+      case "env-cmd": {
+        const valueOptions = new Set(["-f", "--file"]);
+        const environmentOptions = new Set(["-e", "--environments"]);
+        const booleanOptions = new Set([
+          "-v", "--version", "-x", "--expand-envs", "--recursive", "--fallback",
+          "--no-override", "--silent", "--use-shell", "--verbose", "-h", "--help",
+        ]);
+        const split = args.indexOf("--");
+        const prefix = split < 0 ? args : args.slice(0, split);
+        const rest = split < 0 ? undefined : args.slice(split + 1);
+        for (let i = 0; i < prefix.length;) {
+          const word = prefix[i];
+          if (word === undefined) break;
+          if (valueOptions.has(word)) {
+            const value = prefix[i + 1];
+            if (!value || value.startsWith("-")) return unclear(`env-cmd ${word} needs a value`);
+            i += 2;
+            continue;
+          }
+          if (word.startsWith("--file=")) {
+            i++;
+            continue;
+          }
+          if (environmentOptions.has(word)) {
+            if (split < 0) return unclear("env-cmd environment lists can consume multiple values; use -- before the command");
+            const value = prefix[i + 1];
+            if (!value || value.startsWith("-")) return unclear(`env-cmd ${word} needs a value`);
+            i++;
+            const start = i;
+            while (i < prefix.length) {
+              const environment = prefix[i];
+              if (!environment || environment.startsWith("-")) break;
+              i++;
+            }
+            // env-cmd 10 takes one value here and runs the rest; 11 takes every word up to --.
+            const swallowed = prefix.slice(start + 1, i);
+            const mayBeCommand = swallowed.some((_, j) => this.mayStartTests([{ type: "command", words: swallowed.slice(j).map(withFileNames) }], state, stack));
+            if (mayBeCommand || !rest?.[0] || rest[0].startsWith("-")) return unclear("could not tell where the wrapped command starts");
+            continue;
+          }
+          if (word.startsWith("--environments=")) {
+            i++;
+            continue;
+          }
+          if (booleanOptions.has(word)) {
+            i++;
+            continue;
+          }
+          if (word.startsWith("-")) return unclear(`env-cmd option ${word} is not supported`);
+          // A later -- belongs to the wrapped command (e.g. npm test -- --ci).
+          return next(args.slice(i));
+        }
+        if (rest) return next(rest);
+        return void out.unrelated.add(full);
       }
       case "xargs": {
         const rest = [...args];
@@ -270,6 +334,12 @@ export class Resolver {
         return args[0] && this.sourceMayRunTests(args[0], state) ? unclear(`script ${showWord(args[0])} may run tests`) : void out.unrelated.add(full);
       case "eval":
         return this.items(parseShell(args.join(" ")), state, stack, out);
+      case "git": {
+        const at = args.indexOf("bisect");
+        if (at < 0 || args[at + 1] !== "run") break;
+        const starts = this.mayStartTests([{ type: "command", words: args.slice(at + 2).map(textWord) }], state, stack);
+        return starts ? unclear("git bisect runs the command on older commits") : void out.unrelated.add(full);
+      }
       case "ssh":
         return mentionsRunner(args.join(" ")) ? unclear("ssh may run tests on another computer") : void out.unrelated.add(full);
       case "trap": {
@@ -308,6 +378,23 @@ export class Resolver {
         break;
       }
       case "node": {
+        // `node --run <script>` runs a package.json script, without pre/post scripts.
+        const runAt = nodeRunIndex(args);
+        if (typeof runAt === "string") return unclear(`unknown Node option before --run: ${runAt}`);
+        if (runAt >= 0) {
+          const flag = args[runAt]!;
+          const scriptName = flag === "--run" ? args[runAt + 1] : flag.slice("--run=".length);
+          if (!scriptName || scriptName.startsWith("-") || isUnresolved(scriptName)) {
+            return unclear("the script name for node --run is only known when CI runs");
+          }
+          if (state.cwdUnknown) return unclear("the folder is only known when CI runs");
+          const pkg = this.packages.nearest(state.cwd);
+          if (!pkg) return unclear("no package.json was found");
+          if (pkg.scripts[scriptName] === undefined) return unclear(`there is no script called ${scriptName}`);
+          const rest = args.slice(runAt + (flag === "--run" ? 2 : 1));
+          const extra = rest[0] === "--" ? rest.slice(1) : [];
+          return this.script(pkg, scriptName, extra, state, stack, out, { prePost: false });
+        }
         // `node --some-flag node_modules/jest/bin/jest.js` starts Jest itself.
         const at = args.findIndex((word) => !word.startsWith("-"));
         const tool = /node_modules\/(?:\.bin\/|.*\/)([\w-]+)(?:\.[cm]?js)?$/.exec((args[at] ?? "").replaceAll("\\", "/"));
@@ -319,12 +406,36 @@ export class Resolver {
       case "run-s":
       case "run-p":
         return this.runAll(args, state, stack, out, unclear);
-      case "concurrently":
-        for (const inner of args.filter((word) => !word.startsWith("-") && /\s|:/.test(word))) {
+      case "concurrently": {
+        const commands: string[] = [];
+        let options = true;
+        for (let i = 0; i < args.length; i++) {
+          const word = args[i]!;
+          if (options && word === "--") {
+            options = false;
+          } else if (options && word.startsWith("-")) {
+            const [flag] = word.split("=", 1);
+            const combinedSwitches = /^-[a-z]{2,}$/.test(word) &&
+              [...word.slice(1)].every((letter) => CONCURRENTLY_SWITCH.has(`-${letter}`));
+            if (CONCURRENTLY_VALUE.has(flag!)) {
+              if (word.includes("=")) continue;
+              if (args[i + 1] === undefined || args[i + 1]!.startsWith("-")) {
+                return unclear(`concurrently option ${flag} has no value`);
+              }
+              i++;
+            } else if (!CONCURRENTLY_SWITCH.has(word) && !combinedSwitches) {
+              return unclear(`concurrently option ${word} is not supported`);
+            }
+          } else {
+            commands.push(word);
+          }
+        }
+        for (const inner of commands) {
           const short = /^(npm|pnpm|yarn|bun):(\S+)$/.exec(inner);
           this.items(parseShell(short ? `${short[1]} run ${short[2]}` : inner), state, stack, out);
         }
         return;
+      }
       case "npx":
       case "bunx":
       case "pnpx":
@@ -527,6 +638,7 @@ export class Resolver {
     let recursive = false;
     let includeRoot = false;
     let ifPresent = false;
+    let publicOnly = false;
     let cwd = state.cwd;
 
     /** Take package manager flags from the front of the line. */
@@ -559,10 +671,34 @@ export class Resolver {
     } else if (pm === "yarn" && verb === "workspaces") {
       const mode = args.shift();
       if (mode === "focus" || mode === "info" || mode === "list") return void out.unrelated.add(full);
+      // `foreach` starts at the root package. Without these flags it only covers the folder it runs in.
+      includeRoot = mode === "foreach";
+      let everything = mode !== "foreach" || this.packages.nearest(cwd) === this.packages.workspaceRoot(cwd);
+      let dependencies = false;
       while (args[0]?.startsWith("-")) {
         const flag = args.shift()!;
-        if (/^(--include|--exclude|--from|--since)/.test(flag)) return unclear(`yarn workspaces ${flag} is not supported`);
-        if (/^(-j|--jobs)$/.test(flag)) args.shift();
+        const [key, inline] = flag.split(/=(.*)/s) as [string, string | undefined];
+        if (/^(-[a-zA-Z]*A[a-zA-Z]*|--all)$/.test(flag)) everything = true;
+        if (/^(-[a-zA-Z]*R[a-zA-Z]*|--recursive)$/.test(flag)) dependencies = true;
+        if (flag === "--no-private") publicOnly = true;
+        if (/^(--from|--since)$/.test(key)) return unclear(`yarn workspaces ${key} is not supported`);
+        if (/^(--include|--exclude)$/.test(key)) {
+          const pattern = inline ?? args.shift() ?? "";
+          // Yarn compares these with the exact folder, so they do not mean the same as a pnpm filter.
+          if (/^!|\/$/.test(pattern)) return unclear(`yarn workspaces ${key} ${showWord(pattern)} is not supported`);
+          // Yarn 3 and older only compare names.
+          const isFolder = pattern === "." || (pattern.includes("/") && !pattern.startsWith("@"));
+          if (isFolder && !/^yarn@([4-9]|\d\d)/.test(this.packages.workspaceRoot(cwd)?.packageManager ?? "")) {
+            return unclear(`yarn workspaces ${key} ${showWord(pattern)} depends on the version of Yarn`);
+          }
+          filters.push(key === "--exclude" ? `!${pattern}` : pattern);
+        } else if (/^(-j|--jobs)$/.test(key)) {
+          if (inline === undefined) args.shift();
+        }
+      }
+      if (dependencies || !everything) {
+        const starts = this.mayStartTests([{ type: "command", words: ["yarn", "workspaces", "foreach", "-A", ...args].map(textWord) }], { ...state, cwd }, stack);
+        return starts ? unclear("yarn workspaces foreach without -A only covers some of the packages") : void out.unrelated.add(full);
       }
       recursive = true;
       verb = args.shift();
@@ -598,9 +734,9 @@ export class Resolver {
 
     let targets: (Package | undefined)[] = [this.packages.nearest(cwd)];
     if (filters.length || recursive) {
-      const picked = this.select(cwd, filters, includeRoot);
+      const picked = this.select(cwd, filters, includeRoot, pm === "pnpm", pm !== "yarn");
       if (typeof picked === "string") return unclear(picked);
-      targets = picked;
+      targets = publicOnly ? picked.filter((pkg) => !pkg.private) : picked;
       ifPresent ||= recursive || pm === "pnpm";
     }
 
@@ -636,40 +772,80 @@ export class Resolver {
   }
 
   /** Packages chosen by `--filter`, `--workspace` or a recursive run. Returns a message if unsupported. */
-  private select(cwd: string, filters: string[], includeRoot: boolean): Package[] | string {
+  private select(
+    cwd: string,
+    filters: string[],
+    includeRoot: boolean,
+    strictWorkspaceLinks = false,
+    allowBareNameFallback = true,
+  ): Package[] | string {
     const root = this.packages.workspaceRoot(cwd);
     if (!root) return "no workspaces were found for this command";
     const members = this.packages.members(root);
     const everything = includeRoot ? [root, ...members] : members;
     if (!filters.length) return everything;
 
-    const matches = (filter: string): Package[] | undefined => {
-      if (/\.\.\.|\[/.test(filter)) return undefined;
-      const folder = /^\{(.+)\}$/.exec(filter)?.[1] ?? filter;
+    const matches = (filter: string): Package[] | string | undefined => {
+      const [, before, target, after] = /^(\.\.\.\^?)?(.*?)(\^?\.\.\.)?$/.exec(filter) ?? [];
+      if (!target || /[\[\]]|^\w+:/.test(target)) return undefined;
+      const folder = /^\{(.+)\}$/.exec(target)?.[1] ?? target;
       const match = picomatch(folder.replace(/^\.\//, "").replace(/\/$/, ""));
       const byPath = [root, ...members].filter((pkg) => match(relativeTo(cwd, pkg.dir)) || match(relativeTo(root.dir, pkg.dir)));
-      const byName = [root, ...members].filter((pkg) => pkg.name === filter || picomatch.isMatch(pkg.name, filter));
-      const bareName = members.filter((pkg) => pkg.name.split("/")[1] === filter);
-      return byName.length ? byName : byPath.length ? byPath : bareName;
+      const byName = [root, ...members].filter((pkg) => pkg.name === target || picomatch.isMatch(pkg.name, target));
+      const bareName = allowBareNameFallback
+        ? members.filter((pkg) => pkg.name.split("/")[1] === target)
+        : [];
+      const selected = byName.length ? byName : byPath.length ? byPath : bareName;
+      if (!selected.length || (!before && !after)) return selected;
+
+      let uncertainDependency: string | undefined;
+      const next = before
+        ? (pkg: Package): Package[] =>
+            members.filter((candidate) => {
+              if (strictWorkspaceLinks && ambiguousWorkspaceLinks(candidate, members).includes(pkg)) {
+                uncertainDependency ??= `filter ${filter} crosses a dependency with a plain version range that pnpm may resolve from the registry`;
+              }
+              return workspaceLinks(candidate, members, strictWorkspaceLinks).includes(pkg);
+            })
+        : (pkg: Package): Package[] => {
+            if (strictWorkspaceLinks && ambiguousWorkspaceLinks(pkg, members).length) {
+              uncertainDependency ??= `filter ${filter} crosses a dependency with a plain version range that pnpm may resolve from the registry`;
+            }
+            return workspaceLinks(pkg, members, strictWorkspaceLinks);
+          };
+      const reached = new Set<Package>(selected);
+      const pending = [...selected];
+      for (let i = 0; i < pending.length; i++) {
+        for (const linked of next(pending[i]!)) {
+          if (reached.has(linked)) continue;
+          reached.add(linked);
+          pending.push(linked);
+        }
+      }
+      if (uncertainDependency) return uncertainDependency;
+      if (before?.endsWith("^") || after?.startsWith("^")) selected.forEach((pkg) => reached.delete(pkg));
+      return [...reached];
     };
     const wanted = new Set<Package>();
     const positive = filters.filter((filter) => !filter.startsWith("!"));
     if (!positive.length) everything.forEach((pkg) => wanted.add(pkg));
     for (const filter of positive) {
       const found = matches(filter);
+      if (typeof found === "string") return found;
       if (!found) return `filter ${filter} is not supported`;
       if (!found.length) return `filter ${filter} matches no package`;
       found.forEach((pkg) => wanted.add(pkg));
     }
     for (const filter of filters.filter((f) => f.startsWith("!"))) {
       const found = matches(filter.slice(1));
+      if (typeof found === "string") return found;
       if (!found) return `filter ${filter} is not supported`;
       found.forEach((pkg) => wanted.delete(pkg));
     }
     return [...wanted];
   }
 
-  private script(pkg: Package, name: string, extra: string[], state: State, stack: string[], out: Resolved): void {
+  private script(pkg: Package, name: string, extra: string[], state: State, stack: string[], out: Resolved, { prePost = true }: { prePost?: boolean } = {}): void {
     const id = scriptId(pkg, name);
     if (stack.includes(id)) {
       if (stack.some((entry) => entry.startsWith("shell:"))) {
@@ -677,7 +853,7 @@ export class Resolver {
       }
       return;
     }
-    for (const part of [`pre${name}`, name, `post${name}`]) {
+    for (const part of prePost ? [`pre${name}`, name, `post${name}`] : [name]) {
       const text = pkg.scripts[part];
       if (text === undefined) continue;
       out.scripts.add(scriptId(pkg, part));

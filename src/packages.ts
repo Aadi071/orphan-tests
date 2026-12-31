@@ -12,6 +12,9 @@ export interface Package {
   path: string;
   name: string;
   version: string;
+  private: boolean;
+  /** For example `yarn@4.19.0`. */
+  packageManager: string;
   scripts: Record<string, string>;
   /** Names and version ranges, development dependencies included. */
   dependencies: Record<string, string>;
@@ -69,6 +72,8 @@ function readPackage(root: string, dir: string): Package | undefined {
     const data = JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8").replace(/^\uFEFF/, "")) as {
       name?: string;
       version?: string;
+      private?: boolean;
+      packageManager?: string;
       scripts?: Record<string, string>;
       dependencies?: Record<string, string>;
       devDependencies?: Record<string, string>;
@@ -81,6 +86,8 @@ function readPackage(root: string, dir: string): Package | undefined {
       path: relative(root, dir),
       name: data.name ?? "",
       version: data.version ?? "",
+      private: data.private === true,
+      packageManager: data.packageManager ?? "",
       scripts: data.scripts ?? {},
       dependencies: { ...data.devDependencies, ...data.optionalDependencies, ...data.dependencies },
       workspaces: [...declared, ...pnpmWorkspaces(dir)],
