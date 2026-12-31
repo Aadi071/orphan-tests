@@ -9,6 +9,28 @@ const VALUE_FLAGS =
 
 const flagKind = (flag: string): FlagKind => (VALUE_FLAGS.test(flag) ? "value" : "alone");
 
+/** Return the --run index, or the unknown option that makes it ambiguous. */
+export function nodeRunIndex(args: string[]): number | string {
+  let unknown: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const word = args[i]!;
+    if (word === "--run" || word.startsWith("--run=")) return unknown ?? i;
+    if (!word.startsWith("-") || word === "-" || word === "--") break;
+    const flag = word.split("=", 1)[0]!;
+    if (VALUE_FLAGS.test(flag)) {
+      if (!word.includes("=")) i++;
+    } else {
+      unknown ??= flag;
+      const next = args[i + 1];
+      if (!word.includes("=") && next && !next.startsWith("-")) {
+        if (/\.(?:[cm]?js|ts)$/.test(next) || /(?:^|[\\/])node_modules[\\/]/.test(next)) break;
+        i++;
+      }
+    }
+  }
+  return -1;
+}
+
 /** What `node --test` runs when no files are named. */
 const DEFAULT_PATTERNS = ["**/*{.,-,_}test.{js,cjs,mjs,ts,cts,mts}", "**/test-*.{js,cjs,mjs,ts,cts,mts}", "**/test.{js,cjs,mjs,ts,cts,mts}", "**/test/**/*.{js,cjs,mjs,ts,cts,mts}"];
 

@@ -90,7 +90,7 @@ export class Turbo {
       const needed = (task.dependsOn ?? []).filter((id) => !command.only || (file.isOld && named.has(splitId(id).name.replace("^", ""))));
       for (const other of [...needed, ...(task.with ?? [])]) {
         if (other.startsWith("$")) continue; // Turbo 1 listed environment variables here.
-        if (other.startsWith("^")) links(pkg, members).forEach((dependency) => visit(dependency, other.slice(1)));
+        if (other.startsWith("^")) workspaceLinks(pkg, members).forEach((dependency) => visit(dependency, other.slice(1)));
         else visitId(other, pkg);
       }
     };
@@ -224,7 +224,7 @@ function pick(filter: string, cwd: string, { root, members, file }: Workspace, h
   }
   if (!found.length && !(not && filter.includes("*"))) throw new Unknown(`filter ${filter} matches no package`);
 
-  const next = (pkg: Package): Package[] => links(pkg, members);
+  const next = (pkg: Package): Package[] => workspaceLinks(pkg, members);
   // Every package counts as depending on what the root depends on, since Turbo 2.
   const shared = file.isOld ? new Set<Package>() : closure([root], next);
   const dependencies = (pkg: Package): Package[] => [...closure([pkg], next), ...shared].filter((other) => other !== pkg);
@@ -251,16 +251,38 @@ function closure(from: Package[], next: (pkg: Package) => Package[]): Set<Packag
 }
 
 /** The workspace packages that a package depends on. */
-function links(pkg: Package, members: Package[]): Package[] {
+export function workspaceLinks(
+  pkg: Package,
+  members: Package[],
+  explicitOnly = false,
+): Package[] {
   return members.filter((other) => {
     const range = pkg.dependencies[other.name];
-    return range !== undefined && other !== pkg && isLocal(range, other.version);
+    return range !== undefined && other !== pkg && (explicitOnly ? isExplicitLocal(range) : isLocal(range, other.version));
   });
+}
+
+/** Plain ranges that could match a workspace package, but do not prove it is linked locally. */
+export function ambiguousWorkspaceLinks(pkg: Package, members: Package[]): Package[] {
+  return members.filter((other) => {
+    const range = pkg.dependencies[other.name];
+    return range !== undefined && other !== pkg && isAmbiguousLocal(range, other.version);
+  });
+}
+
+function isExplicitLocal(range: string): boolean {
+  return /^(workspace|file|link):/.test(range);
+}
+
+function isAmbiguousLocal(range: string, version: string): boolean {
+  if (isExplicitLocal(range) || /^[a-z][a-z0-9+.-]*:/i.test(range)) return false;
+  if (!/^[\s~^<>=*xXvV\d|.-]+(?:[-+][0-9A-Za-z.-]+)?$/.test(range)) return false;
+  return isLocal(range, version);
 }
 
 /** Whether a version range means the package in this repo, and not a copy from the registry. */
 function isLocal(range: string, version: string): boolean {
-  if (/^(workspace|file|link):/.test(range)) return true;
+  if (isExplicitLocal(range)) return true;
   // `npm:ui@1.0.0` names a copy, but `npm:^1.0.0` does not.
   const plain = range.replace(/^npm:/, "");
   if (plain.includes(":") || plain.includes("@", 1)) return false;
