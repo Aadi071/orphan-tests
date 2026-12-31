@@ -625,6 +625,7 @@ export class Resolver {
     let recursive = false;
     let includeRoot = false;
     let ifPresent = false;
+    let publicOnly = false;
     let cwd = state.cwd;
 
     /** Take package manager flags from the front of the line. */
@@ -657,19 +658,34 @@ export class Resolver {
     } else if (pm === "yarn" && verb === "workspaces") {
       const mode = args.shift();
       if (mode === "focus" || mode === "info" || mode === "list") return void out.unrelated.add(full);
+      // `foreach` starts at the root package. Without these flags it only covers the folder it runs in.
+      includeRoot = mode === "foreach";
+      let everything = mode !== "foreach" || this.packages.nearest(cwd) === this.packages.workspaceRoot(cwd);
+      let dependencies = false;
       while (args[0]?.startsWith("-")) {
         const flag = args.shift()!;
         const [key, inline] = flag.split(/=(.*)/s) as [string, string | undefined];
-        if (mode === "foreach" && /^(-[a-zA-Z]*A[a-zA-Z]*|--all)$/.test(flag)) includeRoot = true;
+        if (/^(-[a-zA-Z]*A[a-zA-Z]*|--all)$/.test(flag)) everything = true;
+        if (/^(-[a-zA-Z]*R[a-zA-Z]*|--recursive)$/.test(flag)) dependencies = true;
+        if (flag === "--no-private") publicOnly = true;
         if (/^(--from|--since)$/.test(key)) return unclear(`yarn workspaces ${key} is not supported`);
         if (/^(--include|--exclude)$/.test(key)) {
           const pattern = inline ?? args.shift() ?? "";
           // Yarn compares these with the exact folder, so they do not mean the same as a pnpm filter.
           if (/^!|\/$/.test(pattern)) return unclear(`yarn workspaces ${key} ${showWord(pattern)} is not supported`);
+          // Yarn 3 and older only compare names.
+          const isFolder = pattern === "." || (pattern.includes("/") && !pattern.startsWith("@"));
+          if (isFolder && !/^yarn@([4-9]|\d\d)/.test(this.packages.workspaceRoot(cwd)?.packageManager ?? "")) {
+            return unclear(`yarn workspaces ${key} ${showWord(pattern)} depends on the version of Yarn`);
+          }
           filters.push(key === "--exclude" ? `!${pattern}` : pattern);
         } else if (/^(-j|--jobs)$/.test(key)) {
           if (inline === undefined) args.shift();
         }
+      }
+      if (dependencies || !everything) {
+        const starts = this.mayStartTests([{ type: "command", words: ["yarn", "workspaces", "foreach", "-A", ...args].map(textWord) }], { ...state, cwd }, stack);
+        return starts ? unclear("yarn workspaces foreach without -A only covers some of the packages") : void out.unrelated.add(full);
       }
       recursive = true;
       verb = args.shift();
@@ -707,7 +723,7 @@ export class Resolver {
     if (filters.length || recursive) {
       const picked = this.select(cwd, filters, includeRoot, pm === "pnpm", pm !== "yarn");
       if (typeof picked === "string") return unclear(picked);
-      targets = picked;
+      targets = publicOnly ? picked.filter((pkg) => !pkg.private) : picked;
       ifPresent ||= recursive || pm === "pnpm";
     }
 
