@@ -81,6 +81,7 @@ const CMDLET_STARTS_PROGRAMS = /^(Start-Process|Start-Job|Invoke-Expression|Invo
 const XARGS_VALUE = /^(-[0oprtx]*[adEILnPsJRS]|--(arg-file|delimiter|max-args|max-procs|max-chars|process-slot-var))$/;
 const CONCURRENTLY_VALUE = words("-n --names -c --prefix-colors -p --prefix -l --prefix-length -t --timestamp-format -m --max-processes -s --success --hide --show --default-input-target -ks --kill-signal --kill-timeout --restart-tries --restart-delay");
 const CONCURRENTLY_SWITCH = words("-k --kill-others --kill-others-on-fail -r --raw -g --group -i --handle-input --no-color --timings --pad-prefix");
+const START_SERVER_VALUE = words("--expect --expected --proxy-host --proxy-protocol --proxy-port --proxy-user --proxy-password --proxy-pass");
 const VOLTA_VALUE = words("--node --npm --pnpm --yarn --env");
 const VOLTA_SWITCH = words("--bundled-npm --no-pnpm --no-yarn --verbose --very-verbose --quiet");
 const FNM_VALUE = words("--using --node-dist-mirror --fnm-dir --log-level --arch --version-file-strategy");
@@ -492,6 +493,18 @@ export class Resolver {
           const short = /^(npm|pnpm|yarn|bun):(\S+)$/.exec(inner);
           this.items(parseShell(short ? `${short[1]} run ${short[2]}` : inner), state, stack, out);
         }
+        return;
+      }
+      case "start-server-and-test":
+      case "server-test":
+      case "start-test": {
+        if (state.cwdUnknown) return unclear("the folder is only known when CI runs");
+        const commands = serverAndTest(args);
+        if (typeof commands === "string") return unclear(`${name} ${commands}`);
+        // Only the package.json in this folder counts. Any other word is a shell command.
+        const pkg = this.packages.nearest(state.cwd);
+        const scripts = pkg && path.resolve(pkg.dir) === path.resolve(state.cwd) ? pkg.scripts : {};
+        for (const inner of commands) this.items(parseShell(scripts[inner] ? `npm run ${inner}` : inner), state, stack, out);
         return;
       }
       case "npx":
@@ -980,4 +993,43 @@ function toRegExp(name: string): RegExp | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The commands that `start-server-and-test` starts: one or two servers, then the tests.
+ * Returns a message when the words do not fit any form it accepts.
+ */
+function serverAndTest(args: string[]): string[] | string {
+  const given: string[] = [];
+  let quote: string | undefined;
+  for (const word of args) {
+    // Quotes that reach the program, as on Windows, keep words together.
+    if (quote) given.push(`${given.pop()} ${word}`);
+    else given.push(word);
+    if (quote) quote = word.endsWith(quote) ? undefined : quote;
+    else if (/^['"`]/.test(word) && (word.length === 1 || !word.endsWith(word[0]!))) quote = word[0];
+  }
+
+  const found: string[] = [];
+  for (let i = 0; i < given.length; i++) {
+    const word = given[i]!;
+    if (!word.startsWith("-")) {
+      // The program also accepts a quote that is never closed.
+      found.push(/^['"`]/.test(word) ? word.slice(1, word.length > 1 && word.endsWith(word[0]!) ? -1 : undefined) : word);
+      continue;
+    }
+    const [flag] = word.split("=", 1);
+    if (!START_SERVER_VALUE.has(flag!)) return `option ${showWord(word)} is not supported`;
+    if (word.includes("=")) continue;
+    const value = given[++i];
+    if (value === undefined || value.startsWith("-")) return `option ${flag} has no value`;
+  }
+
+  const isAddress = (word: string): boolean => word.split("|").every((part) => /^(https?:\/\/|https?-(get|head|options)|:?\d)/.test(part));
+  const [first = "", second = "", third = "", , fifth = ""] = found;
+  if (found.length === 1 && isAddress(first)) return ["start", "test"];
+  if (found.length === 2 && isAddress(first) !== isAddress(second)) return isAddress(first) ? ["start", second] : [first, "test"];
+  if (found.length === 3) return [first, third];
+  if (found.length === 5) return [first, third, fifth];
+  return "needs a server, an address and a test command";
 }
