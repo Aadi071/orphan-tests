@@ -16,12 +16,24 @@ const JS_STARTS_PROGRAMS =
 const PYTHON_STARTS_PROGRAMS = /\bsubprocess\b|\bos\.(system|exec|popen|spawn|posix_spawn)|\bpexpect\b|\basyncio\.create_subprocess/;
 const JS_RUNS_TESTS_ITSELF = /["'](node:test|vitest\/node|@jest\/core|jest|jest-cli|mocha|@playwright\/test)["']/;
 
-/** Playwright is also used as a plain library, so only `playwright test` counts. */
-const RUNNER = /\b(vitest|jest|cypress|mocha|jasmine|karma|wdio)\b|\bplaywright(\/cli)?["'`,\s[\]]{1,20}test\b|(^|[\s"'`])--test\b|\bnode:test\b/;
-/** For example `pnpm run test:unit` or `spawn("pnpm", ["run", "test"])`. */
-const PACKAGE_TEST = /\b(npm|pnpm|yarn|bun|npx|bunx|turbo|nx|vp|deno|make)\b[^;]{0,200}?\btest/i;
+/**
+ * Playwright is also used as a plain library, so only `playwright test` counts.
+ * Patterns that match file names, such as `/vitest\.config/` and `/(vitest|jest)/`, run nothing. A plain `vitest.config.ts`
+ * still counts, because it can be the only sign of a command that is stored in another file.
+ */
+const RUNNER =
+  /(?<!(?<!\|)\|(?=\w+[|)])|(\?:|[\\/^]b?\()(?=\w+\|))\b(vitest|jest|cypress|mocha|jasmine|karma|wdio)\b(?!\\\.(config|setup)\b)|\bplaywright(\/cli)?["'`,\s[\]]{1,20}test\b|(^|[\s"'`])--test(-(name|skip|reporter|coverage|concurrency|isolation|only|shard|timeout|force)\b|(?![\w-]))|\bnode:test\b/;
+/**
+ * For example `pnpm run test:unit` or `spawn("pnpm", ["run", "test"])`, but not `/^pnpm /.test(line)` or `npm-publish.yml`.
+ * `yarn-4.1.0.cjs test` and a wrapper such as `turbo-local.mjs test` count too.
+ */
+const PACKAGE_TEST =
+  /(?<![\w.-])(npm-run-all2?|(npm|pnpm|yarn|bun|npx|bunx|turbo|nx|vp|deno|make)(\.(cmd|exe)|_?(bin|cmd|cli)|[\w.-]*\.[cm]?js)?)(?![\w./\\-])[^;]{0,200}?\b(?<!\.(?=test\())test/i;
 
-export const mentionsRunner = (text: string): boolean => RUNNER.test(text) || PACKAGE_TEST.test(text);
+/** A program kept in a variable, such as `"$PLAYWRIGHT_BIN" test`, `$VITEST_BIN` or `jestBin`. */
+const RUNNER_VARIABLE = /(vitest|jest|mocha|cypress)_?(bin|cmd|cli)\b|playwright_?(bin|cmd|cli)["'`,\s[\]}]{1,20}test\b/i;
+
+export const mentionsRunner = (text: string): boolean => [RUNNER, RUNNER_VARIABLE, PACKAGE_TEST].some((pattern) => pattern.test(text));
 
 /** Decides whether a local script could start JavaScript tests, by reading it and the files it uses. */
 export class Scripts {
