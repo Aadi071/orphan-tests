@@ -297,6 +297,8 @@ describe("commands that reach a runner", () => {
     ["yarn workspaces foreach -A --include ./packages/one run test", ["packages/one: jest one"]],
     ["concurrently -k 'jest a' npm:test:b", [".: jest a", ".: jest b"]],
     ["concurrently jest", [".: jest"]],
+    ["concurrently 'npm:test:*'", [".: jest a", ".: jest b"]],
+    ["concurrently 'npm:test:*(!b)'", [".: jest a"]],
     ["concurrently -kr npm:test:a npm:test:b", [".: jest a", ".: jest b"]],
     ["concurrently -i jest", [".: jest"]],
     ["concurrently --handle-input jest", [".: jest"]],
@@ -373,6 +375,12 @@ describe("commands that reach a runner", () => {
       expect(run("start-server-and-test start 3000 test:e2e", "docs").calls).toEqual([]);
       expect(run("start-server-and-test start 3000 'jest a'", "docs").calls).toEqual(["jest a"]);
     });
+  });
+
+  it("keeps a concurrently wildcard with no matching scripts unconfirmed", () => {
+    const command = "concurrently 'npm:missing:*'";
+    expect(calls(command)).toEqual([]);
+    expect(unclear(command)).toHaveLength(1);
   });
 
   it.each(["--unknown", "-kz", "--default-input-target --"])("keeps concurrently %s unconfirmed", (options) => {

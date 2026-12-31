@@ -491,6 +491,33 @@ export class Resolver {
         }
         for (const inner of commands) {
           const short = /^(npm|pnpm|yarn|bun):(\S+)$/.exec(inner);
+          const pattern = short?.[2];
+          if (short && pattern?.includes("*")) {
+            const pkg = this.packages.at(state.cwd);
+            if (state.cwdUnknown || !pkg) {
+              unclear("concurrently wildcard needs a package.json in the command folder");
+              continue;
+            }
+            const parts = /^([\w.:/-]*)\*([\w.:/-]*)(?:\(!([\w:/-]+)\))?$/.exec(pattern);
+            if (!parts) {
+              unclear(`concurrently wildcard ${pattern} is not supported`);
+              continue;
+            }
+            const [, prefix = "", suffix = "", exclusion] = parts;
+            const found = Object.keys(pkg.scripts).filter((script) =>
+              script.startsWith(prefix) && script.endsWith(suffix) &&
+              script.length >= prefix.length + suffix.length && !(exclusion && script.includes(exclusion))
+            );
+            if (!found.length) unclear(`no scripts match concurrently wildcard ${pattern}`);
+            for (const script of found) {
+              if (/^[\w.:/-]+$/.test(script) && !script.startsWith("-")) {
+                next([short[1]!, "run", script]);
+              } else {
+                unclear(`concurrently wildcard matched unsupported script name ${script}`);
+              }
+            }
+            continue;
+          }
           this.items(parseShell(short ? `${short[1]} run ${short[2]}` : inner), state, stack, out);
         }
         return;
