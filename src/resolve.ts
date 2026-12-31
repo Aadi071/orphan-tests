@@ -321,6 +321,12 @@ export class Resolver {
         return args[0] && this.sourceMayRunTests(args[0], state) ? unclear(`script ${showWord(args[0])} may run tests`) : void out.unrelated.add(full);
       case "eval":
         return this.items(parseShell(args.join(" ")), state, stack, out);
+      case "git": {
+        const at = args.indexOf("bisect");
+        if (at < 0 || args[at + 1] !== "run") break;
+        const starts = this.mayStartTests([{ type: "command", words: args.slice(at + 2).map(textWord) }], state, stack);
+        return starts ? unclear("git bisect runs the command on older commits") : void out.unrelated.add(full);
+      }
       case "ssh":
         return mentionsRunner(args.join(" ")) ? unclear("ssh may run tests on another computer") : void out.unrelated.add(full);
       case "trap": {
