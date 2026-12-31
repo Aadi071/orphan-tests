@@ -83,7 +83,7 @@ const CONCURRENTLY_VALUE = words("-n --names -c --prefix-colors -p --prefix -l -
 const CONCURRENTLY_SWITCH = words("-k --kill-others --kill-others-on-fail -r --raw -g --group -i --handle-input --no-color --timings --pad-prefix");
 /** Programs that often come after a wrapper, as in `retry 3 npx jest`. */
 const WRAPPED = /^(npx|npm|pnpm|pnpx|yarn|bun|bunx|node)$/;
-const WRAPPED_RUNNER = /^(vitest|jest|playwright)$/;
+const WRAPPED_RUNNER = /^(vitest|jest|mocha|playwright)$/;
 const TEST_ARGUMENT = /^(run-?)?(unit-?|e2e-?|integration-?)?tests?([:_-].*)?$/i;
 
 export class Resolver {
@@ -210,18 +210,39 @@ export class Resolver {
         while (rest[0]?.startsWith("-")) if ((name === "nice" ? /^(-n|--adjustment)$/ : /^(-[ug]|--user|--group)$/).test(rest.shift()!)) rest.shift();
         return rest.length ? next(rest) : void out.unrelated.add(full);
       }
+      case "c8":
+      case "nyc": {
+        // Options such as `--reporter lcov` have a value, which is not the command.
+        const valueOption = name === "c8"
+          ? /^(-[rtoxnec]|--(reporter|temp-directory|reports?-dir|exclude|include|extension|src|config|lines|functions|branches|statements|watermarks|resolve|wrapper-length))$/
+          : /^(-[rtxnei]|--(reporter|temp-dir|report-dir|exclude|include|extension|require|cache-dir|cwd|lines|functions|branches|statements|watermarks|nycrc-path|ignore-class-methods|parser-plugins))$/;
+        const rest = [...args];
+        while (rest[0]?.startsWith("-")) {
+          const flag = rest.shift()!;
+          if (flag === "--") break;
+          // A switch can be followed by `true` or `false`.
+          if (valueOption.test(flag) || (!flag.includes("=") && /^(true|false)$/.test(rest[0] ?? ""))) rest.shift();
+        }
+        return rest.length ? next(rest) : void out.unrelated.add(full);
+      }
       case "exec":
       case "nohup":
       case "xvfb-run":
       case "time":
-      case "c8":
-      case "nyc":
-      case "dotenvx":
       case "stdbuf":
       case "setsid":
       case "caffeinate":
       case "call":
-        return next(dropFlags(args).filter((word, i) => !(name === "dotenvx" && i === 0 && word === "run")));
+        return next(dropFlags(args));
+      case "dotenvx": {
+        const [command, ...rest] = dropFlags(args);
+        if (!args.includes("run") && !isUnresolved(command ?? "")) return void out.unrelated.add(full);
+        if (command !== "run") return unclear("expected dotenvx run");
+        if (rest[0] && !rest[0].startsWith("-")) return next(rest);
+        const split = rest.indexOf("--");
+        if (split < 0 || !rest[split + 1]) return unclear("expected a command after dotenvx run --");
+        return next(rest.slice(split + 1));
+      }
       case "timeout": {
         const rest = [...args];
         while (rest[0]?.startsWith("-")) if (/^(-k|-s|--kill-after|--signal)$/.test(rest.shift()!)) rest.shift();
@@ -234,15 +255,92 @@ export class Resolver {
         const split = args.indexOf("--");
         return split >= 0 ? next(args.slice(split + 1)) : void out.unrelated.add(full);
       }
-      case "mise": {
-        if (args[0] !== "exec" && args[0] !== "x") return unclear("mise is not supported");
-        const split = args.indexOf("--", 1);
-        return split >= 0 ? next(args.slice(split + 1)) : unclear("mise exec needs -- before the command");
+      case "percy": {
+        const split = args.indexOf("--");
+        const before = (split < 0 ? args : args.slice(0, split)).slice(1).map(textWord);
+        // In `percy exec yarn test -- --ci` the `--` belongs to the wrapped command.
+        const starts = args[0] === "exec" && before.some((_, i) => this.mayStartTests([{ type: "command", words: before.slice(i) }], state, stack));
+        if (starts) return unclear("could not tell where the wrapped command starts");
+        return split >= 0 ? next(args.slice(split + 1)) : void out.unrelated.add(full);
       }
-      case "dotenv":
-      case "env-cmd": {
+      case "mise": {
+        const split = args.indexOf("--");
+        const options = split < 0 ? args : args.slice(0, split);
+        let command: string | undefined;
+        let shellText: string | undefined;
+        let folder: string | undefined;
+        for (let i = 0; i < options.length; i++) {
+          const word = options[i]!;
+          const [key, inline] = word.split(/=(.*)/s) as [string, string | undefined];
+          if (/^(-C|--cd)$/.test(key)) folder = inline ?? options[++i];
+          else if (command && /^(-c|--command)$/.test(key)) shellText = inline ?? options[++i];
+          else if (/^(-E|--env|-j|--jobs)$/.test(key)) i += inline === undefined ? 1 : 0;
+          else if (/^-\w*[Cc]/.test(word)) return unclear(`mise option ${showWord(word)} is not supported`);
+          else if (!word.startsWith("-")) command ??= word;
+        }
+        if (command !== "exec" && command !== "x") break;
+        const change: Partial<State> = folder === undefined ? {} : isUnresolved(folder) ? { cwdUnknown: true } : { cwd: path.resolve(state.cwd, folder) };
+        if (shellText !== undefined) return this.items(parseShell(shellText), { ...state, ...change }, stack, out);
+        return split >= 0 ? next(args.slice(split + 1), change) : unclear("mise exec needs -- before the command");
+      }
+      case "dotenv": {
         const split = args.indexOf("--");
         return split >= 0 ? next(args.slice(split + 1)) : unclear("could not tell where the wrapped command starts");
+      }
+      case "env-cmd": {
+        const valueOptions = new Set(["-f", "--file"]);
+        const environmentOptions = new Set(["-e", "--environments"]);
+        const booleanOptions = new Set([
+          "-v", "--version", "-x", "--expand-envs", "--recursive", "--fallback",
+          "--no-override", "--silent", "--use-shell", "--verbose", "-h", "--help",
+        ]);
+        const split = args.indexOf("--");
+        const prefix = split < 0 ? args : args.slice(0, split);
+        const rest = split < 0 ? undefined : args.slice(split + 1);
+        for (let i = 0; i < prefix.length;) {
+          const word = prefix[i];
+          if (word === undefined) break;
+          if (valueOptions.has(word)) {
+            const value = prefix[i + 1];
+            if (!value || value.startsWith("-")) return unclear(`env-cmd ${word} needs a value`);
+            i += 2;
+            continue;
+          }
+          if (word.startsWith("--file=")) {
+            i++;
+            continue;
+          }
+          if (environmentOptions.has(word)) {
+            if (split < 0) return unclear("env-cmd environment lists can consume multiple values; use -- before the command");
+            const value = prefix[i + 1];
+            if (!value || value.startsWith("-")) return unclear(`env-cmd ${word} needs a value`);
+            i++;
+            const start = i;
+            while (i < prefix.length) {
+              const environment = prefix[i];
+              if (!environment || environment.startsWith("-")) break;
+              i++;
+            }
+            // env-cmd 10 takes one value here and runs the rest; 11 takes every word up to --.
+            const swallowed = prefix.slice(start + 1, i);
+            const mayBeCommand = swallowed.some((_, j) => this.mayStartTests([{ type: "command", words: swallowed.slice(j).map(withFileNames) }], state, stack));
+            if (mayBeCommand || !rest?.[0] || rest[0].startsWith("-")) return unclear("could not tell where the wrapped command starts");
+            continue;
+          }
+          if (word.startsWith("--environments=")) {
+            i++;
+            continue;
+          }
+          if (booleanOptions.has(word)) {
+            i++;
+            continue;
+          }
+          if (word.startsWith("-")) return unclear(`env-cmd option ${word} is not supported`);
+          // A later -- belongs to the wrapped command (e.g. npm test -- --ci).
+          return next(args.slice(i));
+        }
+        if (rest) return next(rest);
+        return void out.unrelated.add(full);
       }
       case "xargs": {
         const rest = [...args];
@@ -264,6 +362,12 @@ export class Resolver {
         return args[0] && this.sourceMayRunTests(args[0], state) ? unclear(`script ${showWord(args[0])} may run tests`) : void out.unrelated.add(full);
       case "eval":
         return this.items(parseShell(args.join(" ")), state, stack, out);
+      case "git": {
+        const at = args.indexOf("bisect");
+        if (at < 0 || args[at + 1] !== "run") break;
+        const starts = this.mayStartTests([{ type: "command", words: args.slice(at + 2).map(textWord) }], state, stack);
+        return starts ? unclear("git bisect runs the command on older commits") : void out.unrelated.add(full);
+      }
       case "ssh":
         return mentionsRunner(args.join(" ")) ? unclear("ssh may run tests on another computer") : void out.unrelated.add(full);
       case "trap": {
@@ -562,6 +666,7 @@ export class Resolver {
     let recursive = false;
     let includeRoot = false;
     let ifPresent = false;
+    let publicOnly = false;
     let cwd = state.cwd;
 
     /** Take package manager flags from the front of the line. */
@@ -594,10 +699,34 @@ export class Resolver {
     } else if (pm === "yarn" && verb === "workspaces") {
       const mode = args.shift();
       if (mode === "focus" || mode === "info" || mode === "list") return void out.unrelated.add(full);
+      // `foreach` starts at the root package. Without these flags it only covers the folder it runs in.
+      includeRoot = mode === "foreach";
+      let everything = mode !== "foreach" || this.packages.nearest(cwd) === this.packages.workspaceRoot(cwd);
+      let dependencies = false;
       while (args[0]?.startsWith("-")) {
         const flag = args.shift()!;
-        if (/^(--include|--exclude|--from|--since)/.test(flag)) return unclear(`yarn workspaces ${flag} is not supported`);
-        if (/^(-j|--jobs)$/.test(flag)) args.shift();
+        const [key, inline] = flag.split(/=(.*)/s) as [string, string | undefined];
+        if (/^(-[a-zA-Z]*A[a-zA-Z]*|--all)$/.test(flag)) everything = true;
+        if (/^(-[a-zA-Z]*R[a-zA-Z]*|--recursive)$/.test(flag)) dependencies = true;
+        if (flag === "--no-private") publicOnly = true;
+        if (/^(--from|--since)$/.test(key)) return unclear(`yarn workspaces ${key} is not supported`);
+        if (/^(--include|--exclude)$/.test(key)) {
+          const pattern = inline ?? args.shift() ?? "";
+          // Yarn compares these with the exact folder, so they do not mean the same as a pnpm filter.
+          if (/^!|\/$/.test(pattern)) return unclear(`yarn workspaces ${key} ${showWord(pattern)} is not supported`);
+          // Yarn 3 and older only compare names.
+          const isFolder = pattern === "." || (pattern.includes("/") && !pattern.startsWith("@"));
+          if (isFolder && !/^yarn@([4-9]|\d\d)/.test(this.packages.workspaceRoot(cwd)?.packageManager ?? "")) {
+            return unclear(`yarn workspaces ${key} ${showWord(pattern)} depends on the version of Yarn`);
+          }
+          filters.push(key === "--exclude" ? `!${pattern}` : pattern);
+        } else if (/^(-j|--jobs)$/.test(key)) {
+          if (inline === undefined) args.shift();
+        }
+      }
+      if (dependencies || !everything) {
+        const starts = this.mayStartTests([{ type: "command", words: ["yarn", "workspaces", "foreach", "-A", ...args].map(textWord) }], { ...state, cwd }, stack);
+        return starts ? unclear("yarn workspaces foreach without -A only covers some of the packages") : void out.unrelated.add(full);
       }
       recursive = true;
       verb = args.shift();
@@ -633,9 +762,9 @@ export class Resolver {
 
     let targets: (Package | undefined)[] = [this.packages.nearest(cwd)];
     if (filters.length || recursive) {
-      const picked = this.select(cwd, filters, includeRoot, pm === "pnpm");
+      const picked = this.select(cwd, filters, includeRoot, pm === "pnpm", pm !== "yarn");
       if (typeof picked === "string") return unclear(picked);
-      targets = picked;
+      targets = publicOnly ? picked.filter((pkg) => !pkg.private) : picked;
       ifPresent ||= recursive || pm === "pnpm";
     }
 
@@ -676,6 +805,7 @@ export class Resolver {
     filters: string[],
     includeRoot: boolean,
     strictWorkspaceLinks = false,
+    allowBareNameFallback = true,
   ): Package[] | string {
     const root = this.packages.workspaceRoot(cwd);
     if (!root) return "no workspaces were found for this command";
@@ -690,7 +820,9 @@ export class Resolver {
       const match = picomatch(folder.replace(/^\.\//, "").replace(/\/$/, ""));
       const byPath = [root, ...members].filter((pkg) => match(relativeTo(cwd, pkg.dir)) || match(relativeTo(root.dir, pkg.dir)));
       const byName = [root, ...members].filter((pkg) => pkg.name === target || picomatch.isMatch(pkg.name, target));
-      const bareName = members.filter((pkg) => pkg.name.split("/")[1] === target);
+      const bareName = allowBareNameFallback
+        ? members.filter((pkg) => pkg.name.split("/")[1] === target)
+        : [];
       const selected = byName.length ? byName : byPath.length ? byPath : bareName;
       if (!selected.length || (!before && !after)) return selected;
 
