@@ -317,6 +317,64 @@ describe("commands that reach a runner", () => {
     expect(unclear(run)).toEqual([]);
   });
 
+  describe("start-server-and-test", () => {
+    const appRoot = repo({
+      "package.json": { scripts: { start: "node server.js", api: "node api.js", test: "jest unit", "test:e2e": "playwright test e2e" } },
+      "server.js": "",
+      "api.js": "",
+      "docs/readme.md": "",
+    });
+    const tracked = trackedFiles(appRoot);
+    const files = new TrackedFiles(appRoot, tracked);
+    const app = new Resolver(appRoot, new Packages(appRoot, tracked), [vitest, jest, playwright], files);
+    const run = (command: string, folder = "."): { calls: string[]; unclear: string[] } => {
+      const { calls, unclear } = app.resolve(command, path.join(appRoot, folder));
+      return { calls: calls.map(({ call }) => [call.runner, ...call.args].join(" ")), unclear: unclear.map(({ problem }) => problem) };
+    };
+
+    it.each<[string, string[]]>([
+      ["start-server-and-test start http://localhost:3000 test:e2e", ["playwright e2e"]],
+      ["start-server-and-test start 3000 'jest a'", ["jest a"]],
+      ["start-server-and-test start 3000 'npm test -- --shard=1/2 && jest b'", ["jest unit", "jest b"]],
+      ["npx start-test start :3000 test:e2e", ["playwright e2e"]],
+      ["server-test 'node server.js --port 3000' 'http-get://localhost:3000|4000' test:e2e", ["playwright e2e"]],
+      ["start-server-and-test start tcp:3000 test:e2e", ["playwright e2e"]],
+      ["start-server-and-test start $URL test:e2e", ["playwright e2e"]],
+      ["start-server-and-test start 3000 api 4000 test:e2e", ["playwright e2e"]],
+      ["start-server-and-test 3000", ["jest unit"]],
+      ["start-server-and-test 3000 test:e2e", ["playwright e2e"]],
+      ["start-server-and-test api 3000", ["jest unit"]],
+      ["start-server-and-test --expect 204 start 3000 --proxy-host=x test:e2e", ["playwright e2e"]],
+      ["start-server-and-test start 3000 \"'jest a'\"", ["jest a"]],
+      ["start-server-and-test start 3000 \\'jest a\\'", ["jest a"]],
+      ["start-server-and-test start 3000 \\'jest a", ["jest a"]],
+      ["start-server-and-test 'jest server' 3000 test:e2e", ["jest server", "playwright e2e"]],
+      ["start-server-and-test 'node server.js' 2021 'node api.js'", []],
+    ])("%s", (command, expected) => {
+      expect(run(command)).toEqual({ calls: expected, unclear: [] });
+    });
+
+    it.each([
+      "start-server-and-test start test:e2e",
+      "start-server-and-test start 3000 api test:e2e",
+      "start-server-and-test 3000 4000",
+      "start-server-and-test",
+      "start-server-and-test --unknown start 3000 test:e2e",
+      "start-server-and-test start 3000 test:e2e --expect",
+      "start-server-and-test start 3000 $COMMAND",
+      "cd $APP && start-server-and-test start 3000 test:e2e",
+    ])("keeps %s unconfirmed", (command) => {
+      const { calls, unclear } = run(command);
+      expect(calls).toEqual([]);
+      expect(unclear).toHaveLength(1);
+    });
+
+    it("reads script names only from the package.json in the same folder", () => {
+      expect(run("start-server-and-test start 3000 test:e2e", "docs").calls).toEqual([]);
+      expect(run("start-server-and-test start 3000 'jest a'", "docs").calls).toEqual(["jest a"]);
+    });
+  });
+
   it.each(["--unknown", "-kz", "--default-input-target --"])("keeps concurrently %s unconfirmed", (options) => {
     const command = `concurrently ${options} jest`;
     expect(calls(command)).toEqual([]);
