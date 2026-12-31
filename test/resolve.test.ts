@@ -299,6 +299,13 @@ describe("commands that reach a runner", () => {
     ["concurrently jest", [".: jest"]],
     ["concurrently 'npm:test:*'", [".: jest a", ".: jest b"]],
     ["concurrently 'npm:test:*(!b)'", [".: jest a"]],
+    ["concurrently 'npm:test:* -- --ci'", [".: jest a --ci", ".: jest b --ci"]],
+    ["concurrently 'npm run test:*'", [".: jest a", ".: jest b"]],
+    ["concurrently 'yarn run test:*(!a) --ci'", [".: jest b --ci"]],
+    ["concurrently 'npm:test:a -- --ci'", [".: jest a --ci"]],
+    ["concurrently node:test:a 'node:test:*(!a)'", [".: jest a", ".: jest b"]],
+    ["concurrently \"'npm:test:*'\"", [".: jest a", ".: jest b"]],
+    ["concurrently '\"jest\" a \"b\"'", [".: jest a b"]],
     ["concurrently -kr npm:test:a npm:test:b", [".: jest a", ".: jest b"]],
     ["concurrently -i jest", [".: jest"]],
     ["concurrently --handle-input jest", [".: jest"]],
@@ -377,8 +384,16 @@ describe("commands that reach a runner", () => {
     });
   });
 
-  it("keeps a concurrently wildcard with no matching scripts unconfirmed", () => {
-    const command = "concurrently 'npm:missing:*'";
+  it.each([
+    "npm:missing:*",
+    "npm:check:* --ci",
+    "npm run check:*",
+    "npm:test:* && jest c",
+    "cd packages/one && npm run test:*",
+    "npm:test:*(!a|b)",
+    "deno:check:*",
+  ])("keeps concurrently '%s' unconfirmed", (inner) => {
+    const command = `concurrently '${inner}'`;
     expect(calls(command)).toEqual([]);
     expect(unclear(command)).toHaveLength(1);
   });
