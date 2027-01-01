@@ -71,6 +71,8 @@ const PM_COMMANDS = words(`install i ci clean-install ic install-clean add remov
 const DENO_SAFE = words("fmt lint check publish cache info install doc compile bundle upgrade types coverage add remove outdated --version");
 const VITE_PLUS_SAFE = words("fmt lint check build dev pack preview install add remove update env --version");
 
+const BUN_SWITCH = words("--bun --silent --smol --no-env-file --watch --hot --no-install --prefer-offline");
+
 const INTERPRETER = /^(node|tsx|ts-node|bash|sh|zsh|pwsh|powershell|python[\d.]*|py|zx|esno|jiti|electron)$/;
 const SHELL = /^(ba|z)?sh$/;
 const RUNS_JS = /^(node|tsx|ts-node|esno|jiti|electron)$/;
@@ -550,18 +552,52 @@ export class Resolver {
       case "yarn":
       case "yarnpkg":
         return this.packageManager(name === "yarnpkg" ? "yarn" : name, args, state, stack, out, next, unclear);
-      case "bun":
-        if (args[0] === "run" && args[1] && this.packages.nearest(state.cwd)?.scripts[args[1]]) {
-          return this.packageManager("yarn", args, state, stack, out, next, unclear);
+      case "bun": {
+        // Options can come before `test` and `run`, and between `run` and the script name.
+        let cwd = state.cwd;
+        const rest = [...args];
+        const takeOptions = (afterRun = false): string | undefined => {
+          while (rest[0]?.startsWith("-")) {
+            const word = rest[0];
+            const [key, value] = word.split(/=(.*)/s) as [string, string | undefined];
+            // Before `run`, Bun only accepts a folder that is written with `=`.
+            const folder = key === "--cwd" ? value ?? (afterRun ? rest[1] : undefined) : undefined;
+            if (folder && !isUnresolved(folder)) {
+              cwd = path.resolve(cwd, folder);
+              if (value === undefined) rest.shift();
+            } else if (!BUN_SWITCH.has(word) && !(value && /^(--env-file|--preload|-r)$/.test(key))) return word;
+            rest.shift();
+          }
+        };
+        let odd = takeOptions();
+        const isRun = !odd && rest[0] === "run";
+        if (isRun) {
+          rest.shift();
+          odd = takeOptions(true);
         }
-        if (args[0] === "x") return next(args.slice(1));
+        // `bun --filter web ci` runs a script in other packages, whatever the script is called.
+        if (odd && rest.some((word) => /^tests?\b.*\*/i.test(word) || TEST_ARGUMENT.test(word) || this.anyScriptMayStartTests(word))) return unclear(`bun option ${showWord(odd)} is not supported`);
+        if (!odd) args = isRun ? ["run", ...rest] : rest;
+        if (args[0] === "test") {
+          const end = args.includes("--") ? args.indexOf("--") : args.length;
+          const at = args.findIndex((word, i) => i < end && /^--cwd(=|$)/.test(word));
+          const folder = args[at]?.includes("=") ? args[at].slice("--cwd=".length) : args[at + 1];
+          if (at > 0 && folder && !isUnresolved(folder)) {
+            args.splice(at, args[at]!.includes("=") ? 1 : 2);
+            cwd = path.resolve(cwd, folder);
+          }
+          if (cwd === state.cwd) break;
+          return next(["bun", ...args], { cwd });
+        }
+        if (args[0] === "run" && args[1] && this.packages.nearest(cwd)?.scripts[args[1]]) {
+          return this.packageManager("yarn", args, { ...state, cwd }, stack, out, next, unclear);
+        }
+        if (args[0] === "x") return next(args.slice(1), { cwd });
         if (PM_COMMANDS.has(args[0] ?? "install") || args[0] === "build") return void out.unrelated.add(full);
-        if (args[0] === "test") return unclear("bun test is not supported");
         // `bun file.ts`, `bun run file.ts` and `bun tsc` start a file or an installed program.
-        {
-          const rest = dropFlags(args[0] === "run" ? args.slice(1) : args);
-          return rest[0] && /[\\/]|\.[cm]?[jt]sx?$/.test(rest[0]) ? next(["node", ...rest]) : next(rest);
-        }
+        const command = dropFlags(args[0] === "run" ? args.slice(1) : args);
+        return command[0] && /[\\/]|\.[cm]?[jt]sx?$/.test(command[0]) ? next(["node", ...command], { cwd }) : next(command, { cwd });
+      }
       case "deno":
         if (DENO_SAFE.has(args[0] ?? "") || (args[0] === "run" && !/test/i.test(full))) return void out.unrelated.add(full);
         return unclear("deno is not supported");
@@ -630,6 +666,25 @@ export class Resolver {
     const flag = args.findIndex((word) => /^(-\w*c|--command)$/.test(word));
     const text = flag < 0 ? undefined : args[flag + 1];
     return text !== undefined && /\s/.test(text) && this.mayStartTests(parseShell(text), state, stack);
+  }
+
+  private seenScripts: Set<string> | undefined;
+
+  /** Whether a script with this name starts tests in any package. Looks at each name once, because scripts can call each other. */
+  private anyScriptMayStartTests(name: string): boolean {
+    const isFirst = !this.seenScripts;
+    const seen = (this.seenScripts ??= new Set());
+    try {
+      if (seen.has(name)) return false;
+      seen.add(name);
+      return this.packages.all.some((pkg) => {
+        if (pkg.scripts[name] === undefined) return false;
+        const inner = this.resolveScript(pkg, name);
+        return inner.calls.length > 0 || inner.unclear.length > 0;
+      });
+    } finally {
+      if (isFirst) this.seenScripts = undefined;
+    }
   }
 
   /** For commands that start another one in a way that cannot be followed exactly. */

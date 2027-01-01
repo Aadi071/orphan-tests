@@ -89,7 +89,7 @@ Optional file `orphan-tests.config.json` in the repo root:
 ## What it understands
 
 - **Test candidates:** files with names such as `cart.test.js`, `cart.spec.ts`, `cart_test.js` and `cart-test.ts`, or files in `__tests__/`, that contain test calls.
-- **Runners:** Vitest 2.1 or newer (including [Vite+ `vp test`](https://viteplus.dev/guide/test)), Jest, Mocha 10 or newer, Playwright 1.30 or newer, and Node's own `node --test`.
+- **Runners:** Vitest 2.1 or newer (including [Vite+ `vp test`](https://viteplus.dev/guide/test)), Jest, Mocha 10 or newer, Playwright 1.30 or newer, `bun test` with Bun 1.1 or newer, and Node's own `node --test`.
 - **Shells:** bash and PowerShell steps, including arrays, functions and nested commands.
 - **File patterns:** in bash, an unquoted `tests/**/*.test.js` reaches only one folder deep. Files missed this way are reported.
 - **CI:** GitHub Actions, including matrix values, local reusable workflows and local composite actions.
@@ -101,6 +101,7 @@ Nx, Cypress, `make` and scripts the tool cannot follow lead to `unconfirmed`, ne
 ## Limits
 
 - Vitest, Jest, Mocha and Playwright are asked for their own file lists. Mocha uses its own `loadOptions` and `collectFiles` so no test body runs. Playwright starts no browser, web server or global setup for this. Node cannot list its tests without running them, so for `node --test` its documented patterns are matched against the files in Git.
+- Bun cannot list its tests either. So the real `bun test` runs in a temporary copy that has only the names of your test files and the `root` and `pathIgnorePatterns` settings. No code from your repo runs. Bun has to be installed, in the version that `packageManager`, `.bun-version` or `bun-version` in a workflow asks for. Otherwise the command is reported as unclear.
 - Local `.sh` files are read without executing them. Plain commands such as `cd web && npm test` are followed. A script with functions, `if`, `case`, variables such as `$1` or `globstar` is not followed.
 - Scripts that are not followed are read together with the files they use. If they could start a test runner, they are reported as unclear.
 - A test command behind something the tool cannot follow exactly, such as `find -exec`, `xargs`, `ssh` or an unknown wrapper like `retry npx jest`, is reported as unclear.

@@ -25,7 +25,7 @@ npm run build && node dist/cli.js path/to/a/repo
 | `src/resolve.ts` | Follows scripts and wrappers to a runner, and decides what is unclear |
 | `src/turbo.ts` | Follows `turbo run` through `turbo.json` to package scripts |
 | `src/scripts.ts` | Reads local scripts to see if they could start tests |
-| `src/runners/` | Gets the file lists of Vitest, Jest, Playwright and `node --test` |
+| `src/runners/` | Gets the file lists of Vitest, Jest, Mocha, Playwright, `bun test` and `node --test` |
 | `src/analyze.ts` | Compares the lists and gives reasons |
 
 ## Tests

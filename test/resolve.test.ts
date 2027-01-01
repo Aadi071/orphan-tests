@@ -5,6 +5,7 @@ import { TrackedFiles } from "../src/files.js";
 import { Packages } from "../src/packages.js";
 import { relative } from "../src/paths.js";
 import { Resolver } from "../src/resolve.js";
+import { bunTest } from "../src/runners/bun.js";
 import { jest } from "../src/runners/jest.js";
 import { nodeTest } from "../src/runners/node.js";
 import { playwright } from "../src/runners/playwright.js";
@@ -64,7 +65,7 @@ const root = repo({
 });
 const tracked = trackedFiles(root);
 const files = new TrackedFiles(root, tracked);
-const resolver = new Resolver(root, new Packages(root, tracked), [vitest, jest, playwright, nodeTest(root, files)], files);
+const resolver = new Resolver(root, new Packages(root, tracked), [vitest, jest, playwright, nodeTest(root, files), bunTest(root, files)], files);
 
 function calls(run: string, env: Record<string, string> = {}, shell = "bash"): string[] {
   return resolver.resolve(run, root, { env, shell }).calls.map(({ call }) => `${relative(root, call.cwd)}: ${[call.runner, ...call.args].join(" ")}`);
@@ -102,7 +103,7 @@ describe("pnpm dependency filters", () => {
     const files = new TrackedFiles(root, tracked);
     return {
       root,
-      resolver: new Resolver(root, new Packages(root, tracked), [vitest, jest, playwright, nodeTest(root, files)], files),
+      resolver: new Resolver(root, new Packages(root, tracked), [vitest, jest, playwright, nodeTest(root, files), bunTest(root, files)], files),
     };
   };
 
@@ -320,6 +321,19 @@ describe("commands that reach a runner", () => {
     ['pnpm run "/^test:.*/"', [".: jest a", ".: jest b"]],
     ["npm cit", [".: jest pre", ".: vitest"]],
     ["bunx jest a && bun jest b", [".: jest a", ".: jest b"]],
+    ["bun test", [".: bun"]],
+    ["bun test lib ./lib/a.test.mjs", [".: bun lib ./lib/a.test.mjs"]],
+    ["bun test --bail --timeout 500 -t name --coverage --preload ./setup.ts --env-file=.env.test --isolate lib", [".: bun lib"]],
+    ["bun test --retry 2 --path-ignore-patterns 'lib/**'", [".: bun --retry 2 --path-ignore-patterns lib/**"]],
+    ["bun test --environment=jsdom --shard=1/3 -- lib", [".: bun -- lib"]],
+    ["bun --bun --env-file=.env.test test lib", [".: bun lib"]],
+    ["bun --cwd=packages/one test one", ["packages/one: bun one"]],
+    ["bun test --cwd packages/one one", ["packages/one: bun one"]],
+    ["bun test one --cwd=packages/one", ["packages/one: bun one"]],
+    ["bun run --silent test:a", [".: jest a"]],
+    ["bun run --cwd=packages/one test", ["packages/one: jest one"]],
+    ["bun run --cwd packages/one test", ["packages/one: jest one"]],
+    ["bun test --jsx-import-source ./jsx lib", [".: bun lib"]],
     ["npx playwright test a --shard=1/2", [".: playwright a"]],
     ["npx @playwright/test@1.60 test a", [".: playwright a"]],
   ])("%s", (run, expected) => {
@@ -541,7 +555,20 @@ describe("commands that are unclear", () => {
     'if x; then T=a; else T=b; fi\njest $T',
     "A=(a)\nA+=(b)\njest ${A[@]}",
     "echo $(npx jest",
-    "bun test",
+    "bun test --changed",
+    "bun test --files-from list.txt",
+    "bun test --config=other.toml",
+    "bun test --environment jsdom",
+    "bun test --new-option a",
+    "bun test $FILES",
+    "bun test --cwd $DIR",
+    "bun --config=other.toml test",
+    "bun --filter '*' test",
+    "bun run --filter '*' test",
+    "bun run --filter @x/one test",
+    "bun run --filter=@x/one test",
+    "bun --filter root all",
+    "bun --filter '*' 'test*'",
     "deno task test",
     "vp run test",
     "vp test related src/index.ts",
@@ -612,7 +639,7 @@ describe("commands that are unrelated", () => {
     expect(unclear(run)).toEqual([]);
   });
 
-  it.each(["volta list", "fnm install 22", "fnm use 22", "fnm env --use-on-cd", "volta run --node 22 npx tsc", "mise install", "mise install node@22", "mise exec -- npx tsc", "percy exec", "percy upload", "percy exec npx tsc", "percy exec:start", "percy snapshot ./test", "npx turbo run build lint --filter web", "yarn workspaces foreach -R run build", "npx playwright install --with-deps", "npx playwright merge-reports --reporter html ./all", "node build.js", "pnpm install", "node reads-tests.mjs", "node spawns-git.mjs", "bash plain.sh", "./deploy.sh", "bash -e deploy.sh", "bash -o posix deploy.sh", "./loop.sh", "./missing.sh", "python tool.py", "python -m pytest tests", "docker rm test-db", "npx tsc", "npx orphan-tests --format github", "echo $(pnpm store path)", "npm run missing --if-present", "npm clean-install", "npm stage publish test.tgz", "bun commented.js", "bun run build.js", "deno publish", "vp lint test", "pnpm --filter ${{ x }} run build", "ls | xargs -I {} rm test/{}", "trap 'rm -rf \"$TMP\"' EXIT", "trap - EXIT", "bash <<X\necho jest\nX", "bash build.sh <<X\njest\nX", "bash -n calls.sh", "bash -n < calls.sh", "bash < plain.sh", "bash plain.sh < calls.sh", "cat calls.sh", "cat calls.sh; bash", "cat calls.sh | grep x", "cat plain.sh deploy.sh | bash", "bash < /dev/null", "while read x; do echo $x; done < calls.sh", "curl -fsSL https://example.com/install.sh | bash", "git bisect start", "git bisect run npx tsc", "source venv/bin/activate", '. "$HOME/.cargo/env"', "source $NVM_DIR/nvm.sh", "source ./env.sh", "source .env.test", "source .env.missing.test", 'source "$GITHUB_ENV"', "source <(kubectl completion bash)", "command -v jest", "command git push", "cd $DIR && ./build.sh", "cd $DIR && ./configure", "find dist -name '*.map' -delete", "find . -name '*.sh' -exec bash -n {} \\;", "find . -name '*.test.js' -exec grep x {} +", "find . -name '*.js' -exec node --check {} \\;", "ls | xargs", "ls | xargs -n1 bash -n", "ls | xargs -I {} sh -c 'mv {} {}.bak'", "ssh host 'npm ci && pm2 restart app'", 'eval "$(ssh-agent -s)"', "retry 3 npm ci", "./retry.sh npm ci", "volta install node", "some-tool --config jest.config.js", "python tool.py --lang jest --out x", "nice -n 19 node build.js", "sudo -u node npm ci"])(
+  it.each(["bun --filter root build", "bun run --filter=root build", "bun --cwd=packages/one install", "bun test --help", "volta list", "fnm install 22", "fnm use 22", "fnm env --use-on-cd", "volta run --node 22 npx tsc", "mise install", "mise install node@22", "mise exec -- npx tsc", "percy exec", "percy upload", "percy exec npx tsc", "percy exec:start", "percy snapshot ./test", "npx turbo run build lint --filter web", "yarn workspaces foreach -R run build", "npx playwright install --with-deps", "npx playwright merge-reports --reporter html ./all", "node build.js", "pnpm install", "node reads-tests.mjs", "node spawns-git.mjs", "bash plain.sh", "./deploy.sh", "bash -e deploy.sh", "bash -o posix deploy.sh", "./loop.sh", "./missing.sh", "python tool.py", "python -m pytest tests", "docker rm test-db", "npx tsc", "npx orphan-tests --format github", "echo $(pnpm store path)", "npm run missing --if-present", "npm clean-install", "npm stage publish test.tgz", "bun commented.js", "bun run build.js", "deno publish", "vp lint test", "pnpm --filter ${{ x }} run build", "ls | xargs -I {} rm test/{}", "trap 'rm -rf \"$TMP\"' EXIT", "trap - EXIT", "bash <<X\necho jest\nX", "bash build.sh <<X\njest\nX", "bash -n calls.sh", "bash -n < calls.sh", "bash < plain.sh", "bash plain.sh < calls.sh", "cat calls.sh", "cat calls.sh; bash", "cat calls.sh | grep x", "cat plain.sh deploy.sh | bash", "bash < /dev/null", "while read x; do echo $x; done < calls.sh", "curl -fsSL https://example.com/install.sh | bash", "git bisect start", "git bisect run npx tsc", "source venv/bin/activate", '. "$HOME/.cargo/env"', "source $NVM_DIR/nvm.sh", "source ./env.sh", "source .env.test", "source .env.missing.test", 'source "$GITHUB_ENV"', "source <(kubectl completion bash)", "command -v jest", "command git push", "cd $DIR && ./build.sh", "cd $DIR && ./configure", "find dist -name '*.map' -delete", "find . -name '*.sh' -exec bash -n {} \\;", "find . -name '*.test.js' -exec grep x {} +", "find . -name '*.js' -exec node --check {} \\;", "ls | xargs", "ls | xargs -n1 bash -n", "ls | xargs -I {} sh -c 'mv {} {}.bak'", "ssh host 'npm ci && pm2 restart app'", 'eval "$(ssh-agent -s)"', "retry 3 npm ci", "./retry.sh npm ci", "volta install node", "some-tool --config jest.config.js", "python tool.py --lang jest --out x", "nice -n 19 node build.js", "sudo -u node npm ci"])(
     "%s",
     (run) => {
       expect(calls(run)).toEqual([]);
