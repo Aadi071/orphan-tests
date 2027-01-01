@@ -71,7 +71,7 @@ const PM_COMMANDS = words(`install i ci clean-install ic install-clean add remov
 const DENO_SAFE = words("fmt lint check publish cache info install doc compile bundle upgrade types coverage add remove outdated --version");
 const VITE_PLUS_SAFE = words("fmt lint check build dev pack preview install add remove update env --version");
 
-const BUN_SWITCH = words("--bun --silent --smol --no-env-file --watch --hot --no-install --prefer-offline");
+const BUN_SWITCH = words("--bun --silent --smol --no-env-file --watch --hot --no-install --prefer-offline --if-present --no-exit-on-error");
 
 const INTERPRETER = /^(node|tsx|ts-node|bash|sh|zsh|pwsh|powershell|python[\d.]*|py|zx|esno|jiti|electron)$/;
 const SHELL = /^(ba|z)?sh$/;
@@ -556,6 +556,7 @@ export class Resolver {
         // Options can come before `test` and `run`, and between `run` and the script name.
         let cwd = state.cwd;
         const rest = [...args];
+        const filters: string[] = [];
         const takeOptions = (afterRun = false): string | undefined => {
           while (rest[0]?.startsWith("-")) {
             const word = rest[0];
@@ -565,18 +566,40 @@ export class Resolver {
             if (folder && !isUnresolved(folder)) {
               cwd = path.resolve(cwd, folder);
               if (value === undefined) rest.shift();
-            } else if (!BUN_SWITCH.has(word) && !(value && /^(--env-file|--preload|-r)$/.test(key))) return word;
+            } else if (/^(--filter|-F)$/.test(key) && (value ? afterRun : rest[1])) {
+              // `bun --filter=web test` runs Bun's own tests in this folder, so that form stays unknown.
+              filters.push(value ?? rest[1]!);
+              if (value === undefined) rest.shift();
+            } else if (key === "--elide-lines" && value === undefined) {
+              rest.shift();
+            } else if (!BUN_SWITCH.has(word) && !(value && /^(--env-file|--preload|-r|--elide-lines)$/.test(key))) return word;
             rest.shift();
           }
         };
         let odd = takeOptions();
-        const isRun = !odd && rest[0] === "run";
+        const isRun = !odd && !filters.length && rest[0] === "run";
         if (isRun) {
           rest.shift();
           odd = takeOptions(true);
         }
-        // `bun --filter web ci` runs a script in other packages, whatever the script is called.
-        if (odd && rest.some((word) => /^tests?\b.*\*/i.test(word) || TEST_ARGUMENT.test(word) || this.anyScriptMayStartTests(word))) return unclear(`bun option ${showWord(odd)} is not supported`);
+        const mayTest = (): boolean => rest.some((word) => /^tests?\b.*\*/i.test(word) || TEST_ARGUMENT.test(word) || this.anyScriptMayStartTests(word));
+        if (odd && mayTest()) return unclear(`bun option ${showWord(odd)} is not supported`);
+        if (!odd && filters.length) {
+          const [script, ...extra] = rest;
+          const picked = state.cwdUnknown ? "the folder is only known when CI runs" : this.bunFilter(cwd, filters);
+          // Newer versions of Bun run `pretest` and `posttest` of a package even if it has no `test`.
+          const loose = typeof picked === "string" ? [] : picked.filter((pkg) => script && pkg.scripts[script] === undefined);
+          if (loose.some((pkg) => [`pre${script}`, `post${script}`].some((part) => pkg.scripts[part] !== undefined && this.anyScriptMayStartTests(part)))) {
+            return unclear(`a package has pre${script} or post${script}, but no ${script}`);
+          }
+          const targets = typeof picked === "string" ? [] : picked.filter((pkg) => script && pkg.scripts[script] !== undefined);
+          if (!script || !targets.length) {
+            return mayTest() ? unclear(typeof picked === "string" ? picked : `there is no script called ${showWord(script!)}`) : void out.unrelated.add(full);
+          }
+          if (extra[0] === "--") extra.shift();
+          for (const pkg of targets) this.script(pkg, script, extra, { ...state, cwd: pkg.dir }, stack, out, { extraForAll: true });
+          return;
+        }
         if (!odd) args = isRun ? ["run", ...rest] : rest;
         if (args[0] === "test") {
           const end = args.includes("--") ? args.indexOf("--") : args.length;
@@ -1005,7 +1028,38 @@ export class Resolver {
     return [...wanted];
   }
 
-  private script(pkg: Package, name: string, extra: string[], state: State, stack: string[], out: Resolved, { prePost = true }: { prePost?: boolean } = {}): void {
+  /** Packages that `bun --filter` picks. Returns a message if that is not certain. */
+  private bunFilter(cwd: string, filters: string[]): Package[] | string {
+    const root = this.packages.workspaceRoot(cwd);
+    if (!root) return "no workspaces were found for this command";
+    const members = this.packages.members(root);
+    // Bun 1.3 and older also run packages that `workspaces` excludes with `!`.
+    const withExcluded = this.packages.members({ ...root, workspaces: root.workspaces.filter((pattern) => !pattern.startsWith("!")) });
+    const picked = new Set<Package>();
+    for (const filter of filters) {
+      if (isUnresolved(filter)) return "part of the command is only known when CI runs";
+      const depends = `bun filter ${filter} depends on the version of Bun`;
+      if (/^!|\.\.\.|[{}()[\]|^\\]/.test(filter) || path.isAbsolute(filter)) return depends;
+      const match = filter.startsWith(".")
+        ? picomatch(path.posix.join(relativeTo(root.dir, cwd), filter).replace(/\/$/, ""))
+        : picomatch(filter === "*" ? "**" : filter);
+      const matches = (pkg: Package): boolean => (filter.startsWith(".") ? match(relativeTo(root.dir, pkg.dir)) : pkg.name !== "" && match(pkg.name));
+      if (withExcluded.some((pkg) => matches(pkg) && !members.includes(pkg))) return depends;
+      members.filter(matches).forEach((pkg) => picked.add(pkg));
+    }
+    return picked.size ? [...picked] : `filter ${filters.join(", ")} matches no package`;
+  }
+
+  private script(
+    pkg: Package,
+    name: string,
+    extra: string[],
+    state: State,
+    stack: string[],
+    out: Resolved,
+    /** `extraForAll`: the pre and post scripts get the extra arguments too. */
+    { prePost = true, extraForAll = false }: { prePost?: boolean; extraForAll?: boolean } = {},
+  ): void {
     const id = scriptId(pkg, name);
     if (stack.includes(id)) {
       if (stack.some((entry) => entry.startsWith("shell:"))) {
@@ -1019,7 +1073,7 @@ export class Resolver {
       out.scripts.add(scriptId(pkg, part));
       const items = parseShell(text);
       const last = items.findLast((item) => item.type === "command");
-      if (part === name && last?.type === "command") last.words.push(...extra.map(textWord));
+      if ((part === name || extraForAll) && last?.type === "command") last.words.push(...extra.map(textWord));
       this.items(items, { ...state, cwd: pkg.dir }, [...stack, id], out);
     }
   }

@@ -333,6 +333,15 @@ describe("commands that reach a runner", () => {
     ["bun run --silent test:a", [".: jest a"]],
     ["bun run --cwd=packages/one test", ["packages/one: jest one"]],
     ["bun run --cwd packages/one test", ["packages/one: jest one"]],
+    ["bun run --filter @x/one test", ["packages/one: jest one"]],
+    ["bun run --filter=@x/one test a -- --ci", ["packages/one: jest one a -- --ci"]],
+    ["bun run -F @x/one test -- a", ["packages/one: jest one a"]],
+    ["bun --silent --filter @x/one test", ["packages/one: jest one"]],
+    ["bun run --filter '@x/*' --elide-lines 0 test", ["packages/one: jest one", "packages/two: jest two"]],
+    ["bun run --filter @x/one --filter ./packages/two test", ["packages/one: jest one", "packages/two: jest two"]],
+    ["bun run --filter nope --filter @x/one test", ["packages/one: jest one"]],
+    ["cd packages/one && bun run --filter ../two test", ["packages/two: jest two"]],
+    ["bun run --cwd packages --filter ./one test", ["packages/one: jest one"]],
     ["bun test --jsx-import-source ./jsx lib", [".: bun lib"]],
     ["npx playwright test a --shard=1/2", [".: playwright a"]],
     ["npx @playwright/test@1.60 test a", [".: playwright a"]],
@@ -565,8 +574,16 @@ describe("commands that are unclear", () => {
     "bun --config=other.toml test",
     "bun --filter '*' test",
     "bun run --filter '*' test",
-    "bun run --filter @x/one test",
-    "bun run --filter=@x/one test",
+    "bun --filter=@x/one test",
+    "bun run --filter '!@x/one' test",
+    "bun run --filter '{@x/one,@x/two}' test",
+    "bun run --filter '@x/one...' test",
+    "bun run --filter skip test",
+    "bun run --filter one test",
+    "bun run --filter $PACKAGE test",
+    "bun run --workspaces test",
+    "bun run --filter @x/one test:missing",
+    "cd $DIR && bun run --filter @x/one test",
     "bun --filter root all",
     "bun --filter '*' 'test*'",
     "deno task test",
@@ -656,4 +673,29 @@ it("keeps changes to the shell script environment local", () => {
 it("keeps paths absolute", () => {
   const [found] = resolver.resolve("cd packages/one && jest", root).calls;
   expect(path.isAbsolute(found!.call.cwd)).toBe(true);
+});
+
+describe("bun --filter and pre and post scripts", () => {
+  const root = repo({
+    "package.json": { workspaces: ["packages/*"] },
+    "packages/full/package.json": { name: "full", scripts: { pretest: "jest before", test: "jest main" } },
+    "packages/loose/package.json": { name: "loose", scripts: { pretest: "jest loose" } },
+    "packages/unnamed/package.json": { scripts: { test: "jest unnamed" } },
+  });
+  const tracked = trackedFiles(root);
+  const resolver = new Resolver(root, new Packages(root, tracked), [jest], new TrackedFiles(root, tracked));
+
+  it("passes arguments to the pre script too", () => {
+    const { calls, unclear } = resolver.resolve("bun run --filter full test --ci", root);
+    expect(calls.map(({ call }) => call.args)).toEqual([["before", "--ci"], ["main", "--ci"]]);
+    expect(unclear).toEqual([]);
+  });
+
+  it("does not guess when a package only has the pre script", () => {
+    expect(resolver.resolve("bun run --filter '*' test", root).unclear).toHaveLength(1);
+  });
+
+  it("finds a package without a name by its folder", () => {
+    expect(resolver.resolve("bun run --filter ./packages/unnamed test", root).calls).toHaveLength(1);
+  });
 });
