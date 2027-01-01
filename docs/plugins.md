@@ -52,3 +52,16 @@ Return every command the CI system runs, or an empty list if the repo does not u
 ```
 
 Set `problem` if a step may run tests but cannot be read. The core expands scripts and finds the runners.
+
+### GitLab CI example
+
+Copy [gitlab-ci-plugin.mjs](../examples/gitlab-ci-plugin.mjs) into the root of the project you check.
+Install `yaml` version 2 as a development dependency and add this to `orphan-tests.config.json`:
+
+```json
+{ "plugins": ["./gitlab-ci-plugin.mjs"] }
+```
+
+The example reads a single tracked `.gitlab-ci.yml`. It handles script lists, default before and after
+scripts, simple variables, local `extends` and manual jobs. It never downloads included files.
+Includes, unresolved parents and unsupported job conditions leave unmatched tests unconfirmed.
