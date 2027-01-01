@@ -465,6 +465,7 @@ export class Resolver {
       case "run-s":
       case "run-p":
         return this.runAll(args, state, stack, out, unclear);
+      case "conc":
       case "concurrently": {
         const commands: string[] = [];
         let options = true;

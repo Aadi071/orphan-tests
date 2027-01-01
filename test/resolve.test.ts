@@ -297,6 +297,7 @@ describe("commands that reach a runner", () => {
     ["yarn workspaces foreach -A --include ./packages/one run test", ["packages/one: jest one"]],
     ["concurrently -k 'jest a' npm:test:b", [".: jest a", ".: jest b"]],
     ["concurrently jest", [".: jest"]],
+    ["conc jest", [".: jest"]],
     ["concurrently 'npm:test:*'", [".: jest a", ".: jest b"]],
     ["concurrently 'npm:test:*(!b)'", [".: jest a"]],
     ["concurrently 'npm:test:* -- --ci'", [".: jest a --ci", ".: jest b --ci"]],
