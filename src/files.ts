@@ -31,8 +31,13 @@ export class TrackedFiles {
   }
 
   hasFolder(absolute: string): boolean {
+    return this.inFolder(absolute).length > 0;
+  }
+
+  /** Files at any depth in this folder, relative to the root. */
+  inFolder(absolute: string): string[] {
     const prefix = this.prefix(absolute);
-    return prefix !== undefined && this.files.some((file) => file.startsWith(prefix));
+    return prefix === undefined ? [] : this.files.filter((file) => file.startsWith(prefix));
   }
 
   /** Files matching a pattern that is written relative to `cwd`. Returns paths relative to the root. */
