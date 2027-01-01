@@ -93,7 +93,7 @@ Optional file `orphan-tests.config.json` in the repo root:
 - **Shells:** bash and PowerShell steps, including arrays, functions and nested commands.
 - **File patterns:** in bash, an unquoted `tests/**/*.test.js` reaches only one folder deep. Files missed this way are reported.
 - **CI:** GitHub Actions, including matrix values, local reusable workflows and local composite actions.
-- **Scripts:** simple local `.sh` files, npm, pnpm and yarn scripts at any depth, workspaces and filters, and common wrappers such as `npx`, `cross-env`, `npm-run-all`, `concurrently` and `start-server-and-test`.
+- **Scripts:** simple local `.sh` files, npm, pnpm, yarn and Bun scripts at any depth, workspaces and filters, and common wrappers such as `npx`, `cross-env`, `npm-run-all`, `concurrently` and `start-server-and-test`.
 - **Turbo:** `turbo run` is followed through `turbo.json` to the package scripts it starts, including `dependsOn`, `--filter`, package configurations and arguments after `--`.
 
 Nx, Cypress, `make` and scripts the tool cannot follow lead to `unconfirmed`, never to a guess. Use `commands` with `replaces` to settle them.
